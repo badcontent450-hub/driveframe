@@ -669,6 +669,18 @@
   gap: 1px;
 }
 
+.card-action-menu .dropdown-item > span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.card-action-menu .dropdown-item small {
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
 .card-action-menu .dropdown-item.danger {
   color: var(--crimson-bright);
 }
