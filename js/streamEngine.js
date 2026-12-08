@@ -244,6 +244,11 @@ export function createLocalFileUrl(file) {
   return activeBlobUrl;
 }
 
+export function getPublicDirectDriveUrl(fileMeta) {
+  const rk = fileMeta.resourceKey ? `&resourcekey=${encodeURIComponent(fileMeta.resourceKey)}` : '';
+  return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileMeta.id)}&export=download&confirm=t${rk}`;
+}
+
 export function getDriveProxyPreviewUrl(asset) {
   const rk = asset.resourceKey ? `&resourcekey=${encodeURIComponent(asset.resourceKey)}` : '';
   return `https://drive.google.com/file/d/${encodeURIComponent(asset.id)}/preview?usp=drivesdk${rk}`;

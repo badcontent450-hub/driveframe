@@ -207,7 +207,13 @@ async function openGuestSharedReview(launch) {
     await syncTokenToServiceWorker();
   }
 
-  const startMode = effectiveApiKey ? 'direct' : 'proxy';
+  const forcedMode = new URLSearchParams(location.search).get('mode');
+  const startMode =
+    forcedMode === 'proxy'
+      ? 'proxy'
+      : effectiveApiKey
+      ? 'direct'
+      : 'public-direct';
   await Promise.all([
     loadAssetIntoPlayer(asset, startMode, initialTime, { clearCache: true }),
     loadReviewForAsset(asset, {

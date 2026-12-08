@@ -1021,5 +1021,11 @@ export function captureAnnotatedFrameDataUrl(demoPlayer = null, includeBurnIn = 
     ctx.fillText(label, bx + padX, by + 11 * scale + padY);
   }
 
-  return { dataUrl: off.toDataURL('image/png'), width: w, height: h };
+  try {
+    return { dataUrl: off.toDataURL('image/png'), width: w, height: h };
+  } catch {
+    throw new Error(
+      'Frame PNG export requires signing in (or a restricted Drive API key in Share settings) because browsers block pixel export on cross-origin guest video streams.'
+    );
+  }
 }

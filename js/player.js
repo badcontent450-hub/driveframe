@@ -8,6 +8,7 @@ import {
   buildDirectDriveUrl,
   fetchDriveFileAsBlob,
   createLocalFileUrl,
+  getPublicDirectDriveUrl,
   getDriveProxyPreviewUrl,
   revokeActiveStream,
   clearStreamCache,
@@ -33,10 +34,13 @@ let rvfcId = null;
 let activeLoadGen = 0;
 let waitingTimer = null;
 let bufferHudTimer = null;
+let guestProbeTimer = null;
+let proxyPulseTimer = null;
 let lastBufSignature = '';
 let lastStatsFetchAt = 0;
 let cachedSwStats = null;
 let guestDirectFallbackUsed = false;
+let activeMediaLoaded = false;
 
 export function getDemoPlayer() {
   return demoPlayer;
@@ -92,17 +96,70 @@ function getActiveStreamPillSpec() {
   if (state.playbackMode === 'local') return { text: 'Original · Local Disk', cls: 'synced' };
   if (state.playbackMode === 'proxy') {
     return {
-      text: state.guestMode ? 'Public Stream · No Login' : 'Drive Adaptive Embed',
+      text: state.guestMode ? 'Drive Embed · No Login' : 'Drive Adaptive Embed',
       cls: state.guestMode ? 'fhd' : '',
     };
   }
+  if (state.playbackMode === 'public-direct') {
+    return { text: 'Public Direct · No Login', cls: 'synced' };
+  }
   if (state.playbackMode === 'blob') return { text: 'Original · Buffered RAM', cls: 'synced' };
   if (isCompanion) {
-    return { text: `${label} · ${state.swReady ? 'Turbo' : 'Direct'}`, cls: 'fhd' };
+    const usesTurbo = !state.guestMode || Boolean(getEffectiveApiKey());
+    return { text: `${label} · ${usesTurbo && state.swReady ? 'Turbo' : 'Direct'}`, cls: 'fhd' };
   }
   if (state.asset?.source === 'bridge') return { text: 'Original · Bridge 206', cls: 'synced' };
   if (state.guestMode) return { text: 'Direct Guest · Turbo', cls: 'synced' };
   return { text: state.swReady ? 'Original · Direct Turbo' : 'Original · Direct 206', cls: 'synced' };
+}
+
+function syncTransportModeUi() {
+  const isProxy = state.playbackMode === 'proxy';
+  const deck = document.getElementById('transportDeck');
+  const hint = document.getElementById('proxyTransportHint');
+  const tryBtn = document.getElementById('proxyTryDirectBtn');
+  deck?.classList.toggle('proxy-embed-mode', isProxy);
+  hint?.classList.toggle('hidden', !isProxy);
+  if (tryBtn) {
+    if (state.guestMode && guestDirectFallbackUsed && !getEffectiveApiKey()) {
+      tryBtn.textContent = 'Sign in for Controls';
+      tryBtn.title = 'Google Drive blocked anonymous direct stream for this file — sign in for full bottom Play/Pause & frame stepping';
+    } else {
+      tryBtn.textContent = 'Full Controls';
+      tryBtn.title = 'Switch to native HTML5 player for full bottom Play/Pause, Spacebar & frame stepping';
+    }
+  }
+}
+
+function nudgeProxyPlayer() {
+  if (state.tool !== 'cursor') {
+    setTool('cursor');
+  }
+  if (proxyFrame) {
+    proxyFrame.classList.remove('proxy-pulse');
+    void proxyFrame.offsetWidth;
+    proxyFrame.classList.add('proxy-pulse');
+    clearTimeout(proxyPulseTimer);
+    proxyPulseTimer = setTimeout(() => proxyFrame?.classList.remove('proxy-pulse'), 950);
+  }
+  flashHud('Click ▶ inside video player');
+}
+
+function clearGuestProbeTimer() {
+  if (guestProbeTimer) {
+    clearTimeout(guestProbeTimer);
+    guestProbeTimer = null;
+  }
+}
+
+function fallbackGuestToProxy(reasonToast = '') {
+  if (!state.asset || state.playbackMode === 'proxy') return;
+  clearGuestProbeTimer();
+  guestDirectFallbackUsed = true;
+  if (reasonToast) {
+    showToast(reasonToast, 'info', 4400);
+  }
+  loadAssetIntoPlayer(state.asset, 'proxy', state.currentTime, { preserveLoop: true });
 }
 
 function hideBufferingPill() {
@@ -130,7 +187,7 @@ function scheduleBufferingPill() {
       : `Buffering original${mbps ? ` (${mbps})` : ''}…`;
 
     const lighter = findLighterCompanion();
-    if (btn && lighter && (!state.guestMode || getEffectiveApiKey())) {
+    if (btn && lighter) {
       const sizeStr = lighter.size ? ` · ${formatBytes(lighter.size)}` : '';
       btn.textContent = `Switch to ${lighter.label}${sizeStr}`;
       btn.dataset.companionId = lighter.id;
@@ -173,18 +230,26 @@ export function renderQualitySelector() {
   }
 
   const hasGuestKey = Boolean(getEffectiveApiKey());
-  if (state.guestMode && !hasGuestKey) {
-    modeSelect.classList.add('hidden');
-    return;
-  }
-
   const dur = state.duration || (asset.durationMs || 0) / 1000;
   const primaryInfo = classifyResolution(asset.width || 0, asset.height || 0);
-  const primaryTag = primaryInfo.label && primaryInfo.label !== 'SD' ? `${primaryInfo.label} ` : '';
+  const primaryTag =
+    primaryInfo.label && primaryInfo.label !== 'SD' && primaryInfo.label !== 'VIDEO'
+      ? `${primaryInfo.label} `
+      : '';
   const primaryMbps = formatMbps(asset.size, dur);
-  const directLabel = `${primaryTag}Original · ${state.swReady ? 'Direct Turbo' : 'Direct'}${primaryMbps ? ` (${primaryMbps})` : ''}`;
 
-  const opts = [{ value: 'direct', label: directLabel }];
+  const opts = [];
+  if (state.guestMode && !hasGuestKey) {
+    opts.push({
+      value: 'public-direct',
+      label: `${primaryTag}Direct · Full Controls${primaryMbps ? ` (${primaryMbps})` : ''}`,
+    });
+  } else {
+    opts.push({
+      value: 'direct',
+      label: `${primaryTag}Original · ${state.swReady ? 'Direct Turbo' : 'Direct'}${primaryMbps ? ` (${primaryMbps})` : ''}`,
+    });
+  }
 
   for (const c of state.companionRenditions || []) {
     const cMbps = formatMbps(c.size, (c.durationMs || 0) / 1000 || dur);
@@ -252,6 +317,21 @@ export function initPlayer() {
     }
   });
 
+  document.getElementById('proxyPlayHintBtn')?.addEventListener('click', () => {
+    nudgeProxyPlayer();
+  });
+
+  document.getElementById('proxyTryDirectBtn')?.addEventListener('click', () => {
+    if (!state.asset) return;
+    if (state.guestMode && guestDirectFallbackUsed && !getEffectiveApiKey()) {
+      document.getElementById('guestSignInBtn')?.click();
+      return;
+    }
+    guestDirectFallbackUsed = false;
+    const targetMode = state.guestMode && !getEffectiveApiKey() ? 'public-direct' : 'direct';
+    loadAssetIntoPlayer(state.asset, targetMode, state.currentTime, { preserveLoop: true });
+  });
+
   bindVideoEvents();
   bindTransportControls();
   bindTimelineEvents();
@@ -308,6 +388,8 @@ export function stopPlayback({ clearCache = false } = {}) {
   cancelRvfc();
   hideBufferingPill();
   stopBufferHudTimer();
+  clearGuestProbeTimer();
+  activeMediaLoaded = false;
   demoPlayer?.pause();
   if (videoEl) {
     videoEl.pause();
@@ -316,6 +398,7 @@ export function stopPlayback({ clearCache = false } = {}) {
   }
   if (proxyFrame) {
     proxyFrame.src = 'about:blank';
+    proxyFrame.classList.remove('proxy-pulse');
   }
   lastBufSignature = '';
   const bufEl = document.getElementById('timelineBuffered');
@@ -369,6 +452,8 @@ export async function loadAssetIntoPlayer(
   if (asset.source === 'demo') {
     state.playbackMode = 'demo';
     state.activeStreamFileId = asset.id;
+    syncTransportModeUi();
+    setTool(state.tool);
     renderQualitySelector();
     openDriveBtn?.classList.add('hidden');
     updateAssetBadges(asset);
@@ -388,10 +473,14 @@ export async function loadAssetIntoPlayer(
   if (asset.source === 'local' && asset.localFile) {
     state.playbackMode = 'local';
     state.activeStreamFileId = asset.id;
+    syncTransportModeUi();
+    setTool(state.tool);
     renderQualitySelector();
     openDriveBtn?.classList.add('hidden');
     updateAssetBadges(asset);
     videoEl.classList.remove('hidden');
+    videoEl.removeAttribute('crossorigin');
+    videoEl.referrerPolicy = 'strict-origin-when-cross-origin';
     hideStateOverlay();
     const url = createLocalFileUrl(asset.localFile);
     videoEl.src = url;
@@ -406,18 +495,22 @@ export async function loadAssetIntoPlayer(
   const hasGuestKey = Boolean(getEffectiveApiKey());
   let mode = preferredMode;
   if (!mode) {
-    mode = state.guestMode ? (hasGuestKey ? 'direct' : 'proxy') : 'direct';
+    mode = state.guestMode ? (hasGuestKey ? 'direct' : 'public-direct') : 'direct';
   }
-  if (state.guestMode && !hasGuestKey && mode !== 'proxy') {
-    mode = 'proxy';
+  if (state.guestMode && !hasGuestKey && mode === 'direct') {
+    mode = 'public-direct';
+  }
+  if (state.guestMode && mode === 'blob') {
+    mode = hasGuestKey ? 'direct' : 'public-direct';
   }
   if (mode.startsWith('companion:') && !getActiveStreamInfo(asset, mode).isCompanion) {
-    mode = 'direct';
+    mode = state.guestMode && !hasGuestKey ? 'public-direct' : 'direct';
   }
 
   state.playbackMode = mode;
   const { file: streamFile, isCompanion, label: streamLabel } = getActiveStreamInfo(asset, mode);
   state.activeStreamFileId = streamFile?.id || asset.id;
+  syncTransportModeUi();
   renderQualitySelector();
   updateAssetBadges(asset);
 
@@ -437,12 +530,53 @@ export async function loadAssetIntoPlayer(
     const spec = getActiveStreamPillSpec();
     setStreamPill(spec.text, spec.cls);
     if (!state.guestMode) {
-      showToast('Drive Adaptive mode active — select any drawing tool to annotate over the player.', 'info', 3600);
+      showToast('Drive Adaptive mode active — play/pause inside the video frame; pick any drawing tool to annotate.', 'info', 3800);
     }
     return;
   }
 
+  // Re-enable canvas pointer interactions (click-to-play & annotations) when exiting proxy mode
+  setTool(state.tool);
   videoEl.classList.remove('hidden');
+
+  // Zero-setup Guest Public Direct HTML5 <video> stream (no API key / no login required!)
+  // Automatically falls back silently to Google Drive /preview iframe if blocked, unsupported codec, or slow.
+  const usePublicDirect = mode === 'public-direct' || (state.guestMode && !hasGuestKey && isCompanion);
+  if (usePublicDirect) {
+    const durEst = state.duration || (streamFile.durationMs || asset.durationMs || 0) / 1000;
+    const mbpsStr = formatMbps(streamFile.size, durEst);
+    showStateOverlay({
+      title: isCompanion ? `Loading ${streamLabel}…` : 'Loading direct video player…',
+      sub: `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — unlocks Play/Pause, Spacebar & frame-by-frame controls.`,
+      spinner: true,
+      actions: [
+        {
+          label: 'Use Drive Preview',
+          onClick: () => fallbackGuestToProxy(),
+        },
+      ],
+    });
+
+    // Opaque cross-origin media load (no CORS header required from drive.usercontent.google.com)
+    videoEl.removeAttribute('crossorigin');
+    videoEl.referrerPolicy = 'no-referrer';
+    videoEl.src = getPublicDirectDriveUrl(streamFile);
+    videoEl.playbackRate = state.playbackRate || 1;
+    videoEl.load();
+
+    const pillSpec = getActiveStreamPillSpec();
+    setStreamPill(pillSpec.text, pillSpec.cls);
+    startBufferHudTimer();
+    attachInitialSeekAndPlay(gen, initialTime, autoPlay);
+
+    // If Google returns a slow response / stalled probe, seamlessly switch to Drive /preview iframe
+    clearGuestProbeTimer();
+    guestProbeTimer = setTimeout(() => {
+      if (gen !== activeLoadGen || activeMediaLoaded) return;
+      fallbackGuestToProxy();
+    }, 5500);
+    return;
+  }
 
   if (mode === 'blob') {
     try {
@@ -478,6 +612,8 @@ export async function loadAssetIntoPlayer(
         });
       });
       if (gen !== activeLoadGen) return;
+      videoEl.removeAttribute('crossorigin');
+      videoEl.referrerPolicy = 'strict-origin-when-cross-origin';
       videoEl.src = blobUrl;
       videoEl.load();
       setStreamPill('Original · Buffered RAM', 'synced');
@@ -497,6 +633,9 @@ export async function loadAssetIntoPlayer(
     title: isCompanion ? `Switching to ${streamLabel}…` : 'Opening direct turbo stream…',
     sub: `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — 48 MB read-ahead cache active.`,
     spinner: true,
+    actions: useApiKeyOnly
+      ? [{ label: 'Use Drive Preview', onClick: () => fallbackGuestToProxy() }]
+      : [],
   });
 
   const streamUrl = await buildDirectDriveUrl(streamFile, { useApiKeyOnly });
@@ -504,7 +643,7 @@ export async function loadAssetIntoPlayer(
 
   if (!streamUrl) {
     if (useApiKeyOnly) {
-      return loadAssetIntoPlayer(asset, 'proxy', initialTime, { preserveLoop });
+      return loadAssetIntoPlayer(asset, 'public-direct', initialTime, { autoPlay, preserveLoop });
     }
     // SW not controlling (e.g. private browsing) — auto-switch for files <= 400MB or ask user
     if (streamFile.size > 0 && streamFile.size <= 400 * 1024 * 1024) {
@@ -524,7 +663,8 @@ export async function loadAssetIntoPlayer(
     return;
   }
 
-  // Keep canvas untainted for same-origin SW stream; omit crossOrigin if direct googleapis API-key fallback
+  // Keep canvas untainted for same-origin SW stream; preserve Referer for restricted Google API keys
+  videoEl.referrerPolicy = 'strict-origin-when-cross-origin';
   if (streamUrl.startsWith('https://www.googleapis.com/')) {
     videoEl.crossOrigin = 'anonymous';
   } else {
@@ -642,6 +782,8 @@ function bindVideoEvents() {
   videoEl.volume = 0.85;
 
   videoEl.addEventListener('loadedmetadata', () => {
+    clearGuestProbeTimer();
+    activeMediaLoaded = true;
     hideStateOverlay();
     if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
       state.duration = videoEl.duration;
@@ -662,7 +804,22 @@ function bindVideoEvents() {
     updateBufferedBar();
   });
 
+  // Catch audio-only decode on unsupported camera codecs (e.g. 10-bit 4:2:2 XAVC / HEVC)
+  // so zero-login guests never see a black frame when Google Drive's transcoded preview works.
+  videoEl.addEventListener('loadeddata', () => {
+    if (
+      state.guestMode &&
+      !guestDirectFallbackUsed &&
+      (state.playbackMode === 'public-direct' || state.playbackMode === 'direct') &&
+      videoEl.videoWidth === 0
+    ) {
+      fallbackGuestToProxy('Video codec not natively decoded in this browser — switched to Drive Preview.');
+    }
+  });
+
   videoEl.addEventListener('canplay', () => {
+    clearGuestProbeTimer();
+    activeMediaLoaded = true;
     hideStateOverlay();
     hideBufferingPill();
     updateBufferedBar();
@@ -730,13 +887,19 @@ function bindVideoEvents() {
 
   videoEl.addEventListener('error', () => {
     if (!state.asset || state.playbackMode === 'demo' || state.playbackMode === 'proxy') return;
+    clearGuestProbeTimer();
     hideBufferingPill();
 
-    // Auto-fallback for zero-login guests when API key hits Drive download quota (403/429) or referrer block
+    // Auto-fallback for zero-login guests:
+    // - `direct` (API key) failed -> try `proxy` with notice
+    // - `public-direct` (silent zero-setup probe) failed -> drop silently into `proxy`
     if (state.guestMode && !guestDirectFallbackUsed) {
-      guestDirectFallbackUsed = true;
-      showToast('Direct guest stream unavailable (quota or API key restriction) — switched to Drive Preview.', 'warn', 4800);
-      loadAssetIntoPlayer(state.asset, 'proxy', state.currentTime, { preserveLoop: true });
+      const wasApiKey = state.playbackMode === 'direct' && Boolean(getEffectiveApiKey());
+      fallbackGuestToProxy(
+        wasApiKey
+          ? 'Direct API-key stream unavailable (quota or referrer restriction) — switched to Drive Preview.'
+          : ''
+      );
       return;
     }
 
@@ -777,7 +940,10 @@ export function play() {
     syncPlayPauseUi();
     return;
   }
-  if (state.playbackMode === 'proxy') return;
+  if (state.playbackMode === 'proxy') {
+    nudgeProxyPlayer();
+    return;
+  }
   state.pinnedViewCommentId = null;
   videoEl.play().catch(() => {});
 }
@@ -800,6 +966,10 @@ export function pause() {
 }
 
 export function togglePlay() {
+  if (state.playbackMode === 'proxy') {
+    nudgeProxyPlayer();
+    return;
+  }
   if (state.paused) play();
   else pause();
 }
@@ -822,6 +992,10 @@ export function seekTo(seconds, { pauseFirst = false } = {}) {
 }
 
 export function stepFrames(deltaFrames) {
+  if (state.playbackMode === 'proxy') {
+    nudgeProxyPlayer();
+    return;
+  }
   pause();
   state.pinnedViewCommentId = null;
   const curFrame = timeToFrame(state.currentTime, state.fps);
@@ -845,6 +1019,10 @@ export function setPlaybackRate(rate) {
  * Pro NLE J / K / L Shuttle Controls
  */
 export function shuttle(dir) {
+  if (state.playbackMode === 'proxy') {
+    nudgeProxyPlayer();
+    return;
+  }
   if (dir === 0) {
     pause();
     setPlaybackRate(1);
@@ -1250,8 +1428,10 @@ function bindTransportControls() {
 
   document.getElementById('playbackModeSelect')?.addEventListener('change', (e) => {
     if (!state.asset) return;
+    const nextMode = e.target.value;
+    if (nextMode !== 'proxy') guestDirectFallbackUsed = false;
     const wasPlaying = !state.paused && state.playbackMode !== 'proxy';
-    loadAssetIntoPlayer(state.asset, e.target.value, state.currentTime, {
+    loadAssetIntoPlayer(state.asset, nextMode, state.currentTime, {
       autoPlay: wasPlaying,
       preserveLoop: true,
     });

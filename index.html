@@ -453,7 +453,7 @@
           </div>
 
           <!-- PRECISION TIMELINE & TRANSPORT DECK -->
-          <div class="transport-deck" aria-label="Playback and Frame Controls">
+          <div id="transportDeck" class="transport-deck" aria-label="Playback and Frame Controls">
             <div id="timelineZone" class="timeline-zone" role="slider" aria-label="Video timeline scrubber" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div id="timelineHoverTip" class="timeline-hover-tip hidden">
                 <div class="hover-tip-tc" id="hoverTipTc">00:00:00:00</div>
@@ -474,22 +474,31 @@
 
             <div class="transport-controls">
               <div class="transport-group">
-                <button id="stepBack10Btn" class="btn-icon btn-icon-sm" title="Back 10 frames (Shift+←)" aria-label="Back 10 frames">
+                <button id="stepBack10Btn" class="btn-icon btn-icon-sm native-ctrl" title="Back 10 frames (Shift+←)" aria-label="Back 10 frames">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>
                 </button>
-                <button id="stepBack1Btn" class="btn-icon btn-icon-sm" title="Previous frame (← or ,)" aria-label="Previous frame">
+                <button id="stepBack1Btn" class="btn-icon btn-icon-sm native-ctrl" title="Previous frame (← or ,)" aria-label="Previous frame">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="5" x2="6" y2="19"/><polygon points="18 5 8 12 18 19 18 5"/></svg>
                 </button>
-                <button id="playPauseBtn" class="btn-play" title="Play / Pause (Space or K)" aria-label="Play or Pause">
+                <button id="playPauseBtn" class="btn-play native-ctrl" title="Play / Pause (Space or K)" aria-label="Play or Pause">
                   <svg id="playIcon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                   <svg id="pauseIcon" class="hidden" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                 </button>
-                <button id="stepFwd1Btn" class="btn-icon btn-icon-sm" title="Next frame (→ or .)" aria-label="Next frame">
+                <button id="stepFwd1Btn" class="btn-icon btn-icon-sm native-ctrl" title="Next frame (→ or .)" aria-label="Next frame">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 5 16 12 6 19 6 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>
                 </button>
-                <button id="stepFwd10Btn" class="btn-icon btn-icon-sm" title="Forward 10 frames (Shift+→)" aria-label="Forward 10 frames">
+                <button id="stepFwd10Btn" class="btn-icon btn-icon-sm native-ctrl" title="Forward 10 frames (Shift+→)" aria-label="Forward 10 frames">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>
                 </button>
+                <div id="proxyTransportHint" class="proxy-transport-hint hidden">
+                  <button type="button" id="proxyPlayHintBtn" class="proxy-hint-btn" title="Google Drive embed restricts external Play/Pause — click inside the video player above">
+                    <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    <span>Play inside video</span>
+                  </button>
+                  <button type="button" id="proxyTryDirectBtn" class="btn btn-ghost btn-sm" style="height:24px;padding:0 7px;font-size:10.5px;color:var(--accent-hover);" title="Switch to native player for bottom Play/Pause, Spacebar &amp; frame stepping">
+                    Full Controls
+                  </button>
+                </div>
                 <div class="topbar-divider" style="margin:0 4px;"></div>
                 <button id="prevCommentBtn" class="btn-icon btn-icon-sm hide-sm" title="Previous Comment ([)" aria-label="Previous comment">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -497,10 +506,10 @@
                 <button id="nextCommentBtn" class="btn-icon btn-icon-sm hide-sm" title="Next Comment (])" aria-label="Next comment">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
-                <div class="topbar-divider hide-sm" style="margin:0 4px;"></div>
-                <button id="setInBtn" class="btn btn-ghost btn-sm mono hide-md" title="Set In point (I)" style="font-size:11px;padding:0 6px;">I</button>
-                <button id="setOutBtn" class="btn btn-ghost btn-sm mono hide-md" title="Set Out point (O)" style="font-size:11px;padding:0 6px;">O</button>
-                <button id="loopToggleBtn" class="btn-icon btn-icon-sm hide-sm" title="Loop playback / In–Out range (P)" aria-label="Toggle Loop">
+                <div class="topbar-divider hide-sm native-ctrl" style="margin:0 4px;"></div>
+                <button id="setInBtn" class="btn btn-ghost btn-sm mono hide-md native-ctrl" title="Set In point (I)" style="font-size:11px;padding:0 6px;">I</button>
+                <button id="setOutBtn" class="btn btn-ghost btn-sm mono hide-md native-ctrl" title="Set Out point (O)" style="font-size:11px;padding:0 6px;">O</button>
+                <button id="loopToggleBtn" class="btn-icon btn-icon-sm hide-sm native-ctrl" title="Loop playback / In–Out range (P)" aria-label="Toggle Loop">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                 </button>
               </div>
@@ -525,7 +534,7 @@
                   <option value="59.94">59.94 fps</option>
                   <option value="60">60 fps</option>
                 </select>
-                <select id="speedSelect" class="select-compact" title="Playback Speed (J/K/L shuttle)" aria-label="Playback speed">
+                <select id="speedSelect" class="select-compact native-ctrl" title="Playback Speed (J/K/L shuttle)" aria-label="Playback speed">
                   <option value="0.25">0.25×</option>
                   <option value="0.5">0.5×</option>
                   <option value="0.75">0.75×</option>
@@ -536,7 +545,7 @@
                   <option value="4">4×</option>
                 </select>
 
-                <div class="volume-wrap hide-sm">
+                <div class="volume-wrap hide-sm native-ctrl">
                   <button id="muteBtn" class="btn-icon btn-icon-sm" title="Mute / Unmute (M)" aria-label="Mute">
                     <svg id="volOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
                     <svg id="volOffIcon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
