@@ -57,6 +57,8 @@ import {
   refreshLibrary,
   loadSharedDrivesSidebar,
   updateAccountCard,
+  renderReviewVersionSelect,
+  closeCardActionMenu,
 } from './library.js';
 import { initExporter } from './exporter.js';
 import { initSetupModal, openSetupModal } from './setupModal.js';
@@ -74,6 +76,7 @@ import { DEMO_ASSETS } from './demoData.js';
 
 function switchView(viewName) {
   state.view = viewName;
+  closeCardActionMenu();
   document.getElementById('libraryView')?.classList.toggle('hidden', viewName !== 'library');
   document.getElementById('reviewView')?.classList.toggle('hidden', viewName !== 'review');
   if (viewName === 'review') {
@@ -86,6 +89,9 @@ function updateGuestChromeUi() {
   document.getElementById('guestSignInBtn')?.classList.toggle('hidden', !isGuest);
   document.getElementById('reviewSetupBtn')?.classList.toggle('hidden', isGuest);
   document.getElementById('expPushDriveCommentsBtn')?.classList.toggle('hidden', isGuest);
+  if (isGuest) {
+    document.getElementById('reviewVersionSelect')?.classList.add('hidden');
+  }
 }
 
 async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
@@ -95,6 +101,7 @@ async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
   state.activeStreamFileId = asset.id;
   state.asset = asset;
   updateGuestChromeUi();
+  renderReviewVersionSelect();
   switchView('review');
 
   const tasks = [
@@ -117,6 +124,7 @@ async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
   }
 
   await Promise.all(tasks);
+  renderReviewVersionSelect();
 }
 
 /**
@@ -411,28 +419,56 @@ function initDragAndDrop() {
   const overlay = document.getElementById('dropOverlay');
   let dragDepth = 0;
 
+  const isLocalDropTarget = (ev) => {
+    const versionModal = document.getElementById('versionModal');
+    if (versionModal && !versionModal.classList.contains('hidden')) return true;
+    if (state.view === 'library' && state.librarySource === 'reviewed' && state.reviewedTab === 'active') {
+      return Boolean(ev.target?.closest?.('[data-version-drop]'));
+    }
+    return false;
+  };
+
+  const isExternalFileDrag = (ev) => {
+    const types = [...(ev.dataTransfer?.types || [])];
+    return types.includes('Files') && !types.includes('application/x-driveframe-card');
+  };
+
   window.addEventListener('dragenter', (e) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepth++;
+    if (isLocalDropTarget(e)) {
+      overlay?.classList.add('hidden');
+      return;
+    }
+    // Keep Reviewed grid cards accessible so editors can drop files directly onto any card as V2!
+    if (state.view === 'library' && state.librarySource === 'reviewed' && state.reviewedTab === 'active') {
+      overlay?.classList.add('hidden');
+      return;
+    }
     overlay?.classList.remove('hidden');
   });
 
   window.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
+    if (isLocalDropTarget(e) || (state.view === 'library' && state.librarySource === 'reviewed' && state.reviewedTab === 'active')) {
+      overlay?.classList.add('hidden');
+    }
   });
 
   window.addEventListener('dragleave', (e) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isExternalFileDrag(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) overlay?.classList.add('hidden');
   });
 
   window.addEventListener('drop', (e) => {
-    e.preventDefault();
+    if (!isExternalFileDrag(e)) return;
     dragDepth = 0;
     overlay?.classList.add('hidden');
+    if (isLocalDropTarget(e)) return; // Handled directly by the card or #versionModal!
+    e.preventDefault();
     const file = [...(e.dataTransfer?.files || [])].find(
       (f) => f.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|mts|m2ts)$/i.test(f.name)
     );
@@ -452,8 +488,10 @@ function initGlobalShortcuts() {
     if (e.key === 'Escape') {
       document.getElementById('setupModal')?.classList.add('hidden');
       document.getElementById('shareModal')?.classList.add('hidden');
+      document.getElementById('versionModal')?.classList.add('hidden');
       document.getElementById('shortcutsModal')?.classList.add('hidden');
       document.getElementById('exportDropdown')?.classList.add('hidden');
+      closeCardActionMenu();
       if (state.view === 'review' && !isTyping && state.tool !== 'cursor') {
         setTool('cursor');
       }

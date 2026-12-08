@@ -11,6 +11,7 @@ import {
   STORAGE_KEYS,
   loadLocalReview,
   saveLocalReview,
+  getStackForAsset,
   showToast,
 } from './state.js';
 import {
@@ -422,6 +423,23 @@ export function buildReviewPayload() {
     label: c.label || '',
     resourceKey: c.resourceKey || null,
   }));
+  const stackInfo = state.asset?.id ? getStackForAsset(state.asset.id) : null;
+  const versionStack =
+    stackInfo && stackInfo.versions.length > 1
+      ? stackInfo.versions.slice(0, 20).map((v) => ({
+          versionNum: v.versionNum,
+          id: v.id,
+          name: v.name || '',
+          source: v.source || 'drive',
+          size: Number(v.size) || 0,
+          width: Number(v.width) || 0,
+          height: Number(v.height) || 0,
+          durationMs: Number(v.durationMs) || 0,
+          mimeType: v.mimeType || 'video/mp4',
+          note: v.note || '',
+          addedAt: v.addedAt || now,
+        }))
+      : [];
   return {
     version: 1,
     app: 'DriveFrame',
@@ -441,6 +459,7 @@ export function buildReviewPayload() {
       allowPublicComments: state.shareConfig?.allowPublicComments !== false,
     },
     companions,
+    versionStack,
     comments: state.comments,
   };
 }

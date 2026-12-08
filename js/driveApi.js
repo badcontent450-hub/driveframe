@@ -636,6 +636,117 @@ export async function saveReviewToDrive(videoFileId, reviewPayload, existingDriv
 }
 
 /**
+ * Safely move a DriveFrame review sidecar JSON (`DriveFrame_Reviews/review_<id>.json`)
+ * to/from Google Drive Trash without ever touching the original video file.
+ */
+export async function setDriveFileTrashed(fileId, trashed = true) {
+  if (!isSignedIn() || !fileId) return false;
+  try {
+    await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({ trashed: Boolean(trashed) }),
+    });
+    return true;
+  } catch (err) {
+    console.warn('Could not update Drive trash status:', err);
+    return false;
+  }
+}
+
+/**
+ * Resumable chunked Google Drive API v3 upload for a dropped new video version (V2, V3, ...).
+ * Uploads into `parentFolderId` (same folder as V1) when provided, reporting live progress.
+ */
+export async function uploadVideoVersionToDrive(file, { parentFolderId = null, onProgress = null, signal = null } = {}) {
+  if (!isSignedIn()) throw new Error('Sign in with Google Drive first to upload a new version.');
+  if (!file) throw new Error('No video file selected.');
+
+  const mimeType = file.type || 'video/mp4';
+  const totalSize = file.size;
+  const metadata = { name: file.name, mimeType };
+  if (parentFolderId) metadata.parents = [parentFolderId];
+
+  const initParams = new URLSearchParams({
+    uploadType: 'resumable',
+    supportsAllDrives: 'true',
+    fields: FILE_FIELDS,
+  });
+
+  const initRes = await driveFetch(`${UPLOAD_API}/files?${initParams}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType,
+      'X-Upload-Content-Length': String(totalSize),
+    },
+    body: JSON.stringify(metadata),
+    signal,
+  });
+
+  const uploadUrl = initRes.headers.get('Location');
+  if (!uploadUrl) {
+    throw new Error('Google Drive did not return a resumable upload session URL.');
+  }
+
+  // 8 MB chunks (strict multiple of 256 KB required by Google Drive resumable upload API)
+  const CHUNK_SIZE = 8 * 1024 * 1024;
+  let offset = 0;
+  let createdFile = null;
+  const startedAt = performance.now();
+
+  if (totalSize === 0) {
+    const res = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': mimeType, 'Content-Length': '0' },
+      signal,
+    });
+    if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+    createdFile = await res.json();
+  } else {
+    while (offset < totalSize) {
+      const end = Math.min(offset + CHUNK_SIZE, totalSize);
+      const slice = file.slice(offset, end);
+      const contentRange = `bytes ${offset}-${end - 1}/${totalSize}`;
+
+      const res = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': mimeType,
+          'Content-Range': contentRange,
+        },
+        body: slice,
+        signal,
+      });
+
+      if (res.status === 308) {
+        const rangeHdr = res.headers.get('Range');
+        const m = rangeHdr && /bytes=0-(\d+)/.exec(rangeHdr);
+        offset = m ? Number(m[1]) + 1 : end;
+      } else if (res.ok) {
+        createdFile = await res.json();
+        offset = totalSize;
+      } else {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error?.message || `Upload chunk failed (${res.status})`);
+      }
+
+      const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);
+      const speed = offset / elapsed;
+      onProgress?.({
+        loaded: offset,
+        total: totalSize,
+        pct: Math.min(100, (offset / totalSize) * 100),
+        speed,
+      });
+    }
+  }
+
+  if (!createdFile?.id) throw new Error('Upload completed but returned no file metadata.');
+  return normalizeDriveFile(createdFile, 'drive');
+}
+
+/**
  * Push open DriveFrame comments to native Google Drive file comments API
  */
 export async function pushCommentsToNativeDrive(videoFileId, comments, fps) {

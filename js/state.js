@@ -52,13 +52,14 @@ export const state = {
   librarySearch: '',
   libraryResFilter: 'all',
   librarySort: 'modified',
+  reviewedTab: 'active', // 'active' | 'trash'
 
   // Active review asset
   asset: null,
   companionRenditions: [], // Sibling 1080p/720p/Proxy versions auto-linked in same Drive folder
   activeStreamFileId: null, // May point to a 1080p companion while comments stay tied to asset.id!
   // { id, name, source: 'drive'|'local'|'demo'|'bridge', size, mimeType, width, height, durationMs, fps, webViewLink, thumbnailLink, resourceKey, localFile, demoScene }
-  playbackMode: 'direct', // 'direct' | 'blob' | 'proxy' | 'local' | 'demo' | 'companion:<id>'
+  playbackMode: 'direct', // 'direct' | 'public-direct' | 'blob' | 'proxy' | 'local' | 'demo' | 'companion:<id>'
   duration: 0,
   currentTime: 0,
   paused: true,
@@ -117,6 +118,9 @@ export const state = {
   // Pending file opened via ?state= or ?fileId= prior to Google sign-in
   pendingDriveOpen: null,
 };
+
+// In-memory cache of local File objects dropped during this browser session (supports V1/V2 local switching)
+export const localFileCache = new Map();
 
 const listeners = new Map();
 
@@ -187,33 +191,6 @@ export function loadLocalReview(assetId) {
   }
 }
 
-export function saveLocalReview(asset, reviewPayload) {
-  if (!asset || !asset.id) return;
-  try {
-    localStorage.setItem(STORAGE_KEYS.reviewPrefix + asset.id, JSON.stringify(reviewPayload));
-    const idx = loadReviewIndex();
-    idx[asset.id] = {
-      id: asset.id,
-      name: asset.name,
-      source: asset.source,
-      size: asset.size || 0,
-      width: asset.width || 0,
-      height: asset.height || 0,
-      durationMs: asset.durationMs || Math.round((state.duration || 0) * 1000),
-      thumbnailLink: asset.thumbnailLink || '',
-      webViewLink: asset.webViewLink || '',
-      mimeType: asset.mimeType || 'video/mp4',
-      status: reviewPayload.status || 'needs_review',
-      commentCount: (reviewPayload.comments || []).length,
-      openCount: (reviewPayload.comments || []).filter((c) => !c.resolved).length,
-      updatedAt: reviewPayload.updatedAt || new Date().toISOString(),
-    };
-    localStorage.setItem(STORAGE_KEYS.reviewIndex, JSON.stringify(idx));
-  } catch (err) {
-    console.warn('Could not persist review locally:', err);
-  }
-}
-
 export function loadReviewIndex() {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_KEYS.reviewIndex) || '{}');
@@ -222,11 +199,370 @@ export function loadReviewIndex() {
   }
 }
 
+export function saveReviewIndex(idx) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.reviewIndex, JSON.stringify(idx || {}));
+  } catch (err) {
+    console.warn('Could not save review index:', err);
+  }
+}
+
+function toVersionDescriptor(item, versionNum = 1, note = '') {
+  return {
+    versionNum,
+    id: item.id,
+    name: item.name || 'Untitled Video',
+    source: item.source || 'drive',
+    size: Number(item.size) || 0,
+    width: Number(item.width) || 0,
+    height: Number(item.height) || 0,
+    durationMs: Number(item.durationMs) || 0,
+    mimeType: item.mimeType || 'video/mp4',
+    thumbnailLink: item.thumbnailLink || '',
+    webViewLink: item.webViewLink || '',
+    resourceKey: item.resourceKey || null,
+    parents: Array.isArray(item.parents) ? item.parents.slice(0, 3) : [],
+    driveId: item.driveId || null,
+    driveReviewFileId: item.driveReviewFileId || null,
+    status: item.status || 'needs_review',
+    commentCount: Number(item.commentCount) || 0,
+    openCount: Number(item.openCount) || 0,
+    isDemo: Boolean(item.isDemo),
+    demoScene: item.demoScene || null,
+    addedAt: item.addedAt || item.updatedAt || new Date().toISOString(),
+    note: note || item.note || '',
+  };
+}
+
+/**
+ * Return the ordered version list [V1, V2, ...] for any reviewed index entry.
+ */
+export function getEntryVersions(entry) {
+  if (!entry) return [];
+  if (Array.isArray(entry.versions) && entry.versions.length > 0) {
+    return entry.versions.map((v, i) => ({ ...v, versionNum: i + 1 }));
+  }
+  return [toVersionDescriptor(entry, 1)];
+}
+
+/**
+ * Find the reviewIndex key holding `assetId` (either directly or inside its version stack).
+ */
+export function findStackKeyForAsset(assetId, idx = loadReviewIndex()) {
+  if (!assetId) return null;
+  if (idx[assetId]) return assetId;
+  for (const [key, entry] of Object.entries(idx)) {
+    if (Array.isArray(entry?.versions) && entry.versions.some((v) => v.id === assetId)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+export function getStackForAsset(assetId) {
+  const idx = loadReviewIndex();
+  const key = findStackKeyForAsset(assetId, idx);
+  if (!key || !idx[key]) return null;
+  const entry = idx[key];
+  return { key, entry, versions: getEntryVersions(entry) };
+}
+
+export function saveLocalReview(asset, reviewPayload) {
+  if (!asset || !asset.id) return;
+  try {
+    localStorage.setItem(STORAGE_KEYS.reviewPrefix + asset.id, JSON.stringify(reviewPayload));
+    if (asset.localFile) {
+      localFileCache.set(asset.id, asset.localFile);
+    }
+    const idx = loadReviewIndex();
+    const stackKey = findStackKeyForAsset(asset.id, idx) || asset.id;
+    const prev = idx[stackKey] || null;
+    const commentCount = (reviewPayload.comments || []).length;
+    const openCount = (reviewPayload.comments || []).filter((c) => !c.resolved).length;
+    const updatedAt = reviewPayload.updatedAt || new Date().toISOString();
+    const durationMs = asset.durationMs || Math.round((state.duration || 0) * 1000) || prev?.durationMs || 0;
+
+    const freshMeta = {
+      id: asset.id,
+      name: asset.name,
+      source: asset.source,
+      size: asset.size || prev?.size || 0,
+      width: asset.width || prev?.width || 0,
+      height: asset.height || prev?.height || 0,
+      durationMs,
+      thumbnailLink: asset.thumbnailLink || (stackKey === asset.id ? prev?.thumbnailLink : '') || '',
+      webViewLink: asset.webViewLink || '',
+      resourceKey: asset.resourceKey || null,
+      parents: asset.parents?.length ? asset.parents.slice(0, 3) : prev?.parents || [],
+      driveId: asset.driveId || prev?.driveId || null,
+      driveReviewFileId: state.driveReviewFileId || (stackKey === asset.id ? prev?.driveReviewFileId : null) || null,
+      mimeType: asset.mimeType || 'video/mp4',
+      status: reviewPayload.status || 'needs_review',
+      commentCount,
+      openCount,
+      isDemo: Boolean(asset.isDemo),
+      demoScene: asset.demoScene || null,
+      updatedAt,
+    };
+
+    // If this asset lives inside a multi-version stack, update its slot without creating a duplicate card!
+    if (prev && Array.isArray(prev.versions) && prev.versions.length > 0) {
+      const updatedVersions = prev.versions.map((v, i) =>
+        v.id === asset.id
+          ? {
+              ...v,
+              ...freshMeta,
+              thumbnailLink: freshMeta.thumbnailLink || v.thumbnailLink || '',
+              versionNum: i + 1,
+              addedAt: v.addedAt || updatedAt,
+              note: v.note || '',
+            }
+          : { ...v, versionNum: i + 1 }
+      );
+      const isActive = prev.id === asset.id || stackKey === asset.id;
+      const totalComments = updatedVersions.reduce((sum, v) => sum + (Number(v.commentCount) || 0), 0);
+      idx[stackKey] = {
+        ...prev,
+        ...(isActive ? freshMeta : {}),
+        thumbnailLink: isActive ? freshMeta.thumbnailLink || prev.thumbnailLink || '' : prev.thumbnailLink || '',
+        versions: updatedVersions,
+        totalCommentCount: totalComments,
+        updatedAt,
+        trashed: false,
+        trashedAt: null,
+      };
+    } else {
+      // Seed stack from cloud payload if present
+      const cloudStack = Array.isArray(reviewPayload.versionStack) && reviewPayload.versionStack.length > 1
+        ? reviewPayload.versionStack.map((v, i) =>
+            v.id === asset.id ? { ...v, ...freshMeta, versionNum: i + 1 } : { ...v, versionNum: i + 1 }
+          )
+        : [toVersionDescriptor(freshMeta, 1)];
+      idx[stackKey] = {
+        ...freshMeta,
+        versions: cloudStack,
+        totalCommentCount: cloudStack.reduce((sum, v) => sum + (Number(v.commentCount) || 0), 0),
+        trashed: false,
+        trashedAt: null,
+      };
+    }
+    saveReviewIndex(idx);
+  } catch (err) {
+    console.warn('Could not persist review locally:', err);
+  }
+}
+
+export function trashReviewedSession(stackKey) {
+  const idx = loadReviewIndex();
+  const entry = idx[stackKey];
+  if (!entry) return null;
+  entry.trashed = true;
+  entry.trashedAt = new Date().toISOString();
+  saveReviewIndex(idx);
+  return entry;
+}
+
+export function restoreReviewedSession(stackKey) {
+  const idx = loadReviewIndex();
+  const entry = idx[stackKey];
+  if (!entry) return null;
+  entry.trashed = false;
+  entry.trashedAt = null;
+  saveReviewIndex(idx);
+  return entry;
+}
+
+export function permanentlyDeleteReviewedSession(stackKey) {
+  const idx = loadReviewIndex();
+  const entry = idx[stackKey];
+  if (!entry) return null;
+  const versions = getEntryVersions(entry);
+  for (const v of versions) {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.reviewPrefix + v.id);
+    } catch {}
+    localFileCache.delete(v.id);
+  }
+  try {
+    localStorage.removeItem(STORAGE_KEYS.reviewPrefix + stackKey);
+  } catch {}
+  delete idx[stackKey];
+  saveReviewIndex(idx);
+  return { entry, versions };
+}
+
+/**
+ * Stack `newAsset` as the next version (V2, V3, ...) on top of `targetStackKey`.
+ * If `newAsset` was already a standalone card in `reviewIndex`, its entry (and any
+ * versions it already held!) are cleanly merged into the target stack.
+ */
+export function addVersionToStack(targetStackKey, newAsset, { note = '', copyOpenComments = false } = {}) {
+  if (!targetStackKey || !newAsset?.id) return null;
+  const idx = loadReviewIndex();
+  const target = idx[targetStackKey];
+  if (!target) return null;
+
+  if (newAsset.localFile) {
+    localFileCache.set(newAsset.id, newAsset.localFile);
+  }
+
+  const baseVersions = getEntryVersions(target);
+  const existingSourceKey = findStackKeyForAsset(newAsset.id, idx);
+
+  // Prevent dropping a card onto itself or duplicate inside same stack
+  if (existingSourceKey === targetStackKey) {
+    return setActiveStackVersion(targetStackKey, newAsset.id);
+  }
+
+  let incomingVersions = [];
+  if (existingSourceKey && idx[existingSourceKey]) {
+    incomingVersions = getEntryVersions(idx[existingSourceKey]);
+    delete idx[existingSourceKey];
+  } else {
+    const rev = loadLocalReview(newAsset.id);
+    incomingVersions = [
+      toVersionDescriptor(
+        {
+          ...newAsset,
+          commentCount: rev?.comments?.length || newAsset.commentCount || 0,
+          openCount: (rev?.comments || []).filter((c) => !c.resolved).length,
+          status: rev?.status || 'needs_review',
+        },
+        baseVersions.length + 1,
+        note
+      ),
+    ];
+  }
+
+  // Optionally carry unresolved comments forward from the previous active version into the new top version
+  const latestIncoming = incomingVersions[incomingVersions.length - 1];
+  if (copyOpenComments && latestIncoming) {
+    const prevRev = loadLocalReview(target.id);
+    const openNotes = (prevRev?.comments || []).filter((c) => !c.resolved);
+    if (openNotes.length > 0) {
+      const existingNewRev = loadLocalReview(latestIncoming.id) || {
+        version: 1,
+        app: 'DriveFrame',
+        fileId: latestIncoming.id,
+        fileName: latestIncoming.name,
+        mimeType: latestIncoming.mimeType || 'video/mp4',
+        size: latestIncoming.size || 0,
+        width: latestIncoming.width || 0,
+        height: latestIncoming.height || 0,
+        duration: (latestIncoming.durationMs || 0) / 1000,
+        fps: prevRev?.fps || 24,
+        status: 'needs_review',
+        updatedAt: new Date().toISOString(),
+        share: { enabled: false, token: '', allowPublicComments: true },
+        comments: [],
+      };
+      const existingIds = new Set((existingNewRev.comments || []).map((c) => c.id));
+      for (const c of openNotes) {
+        if (!existingIds.has(c.id)) {
+          existingNewRev.comments.push(JSON.parse(JSON.stringify(c)));
+        }
+      }
+      localStorage.setItem(STORAGE_KEYS.reviewPrefix + latestIncoming.id, JSON.stringify(existingNewRev));
+      latestIncoming.commentCount = existingNewRev.comments.length;
+      latestIncoming.openCount = existingNewRev.comments.filter((c) => !c.resolved).length;
+    }
+  }
+
+  if (note && latestIncoming) {
+    latestIncoming.note = note;
+  }
+
+  const seen = new Set(baseVersions.map((v) => v.id));
+  const merged = [...baseVersions];
+  for (const iv of incomingVersions) {
+    if (!seen.has(iv.id)) {
+      seen.add(iv.id);
+      merged.push(iv);
+    }
+  }
+  const numbered = merged.map((v, i) => ({ ...v, versionNum: i + 1 }));
+  const top = numbered[numbered.length - 1];
+  const nowIso = new Date().toISOString();
+
+  // Promote the newly added version to the top of the card while keeping stackKey stable
+  delete idx[targetStackKey];
+  const newKey = top.id;
+  idx[newKey] = {
+    ...top,
+    parents: top.parents?.length ? top.parents : target.parents || [],
+    versions: numbered,
+    totalCommentCount: numbered.reduce((sum, v) => sum + (Number(v.commentCount) || 0), 0),
+    updatedAt: nowIso,
+    trashed: false,
+    trashedAt: null,
+  };
+  saveReviewIndex(idx);
+  return { key: newKey, entry: idx[newKey], versionNum: top.versionNum };
+}
+
+export function setActiveStackVersion(stackKey, versionId) {
+  const idx = loadReviewIndex();
+  const entry = idx[stackKey];
+  if (!entry) return null;
+  const versions = getEntryVersions(entry);
+  const chosen = versions.find((v) => v.id === versionId);
+  if (!chosen) return null;
+
+  delete idx[stackKey];
+  idx[chosen.id] = {
+    ...chosen,
+    parents: chosen.parents?.length ? chosen.parents : entry.parents || [],
+    versions,
+    totalCommentCount: versions.reduce((sum, v) => sum + (Number(v.commentCount) || 0), 0),
+    updatedAt: entry.updatedAt || new Date().toISOString(),
+    trashed: Boolean(entry.trashed),
+    trashedAt: entry.trashedAt || null,
+  };
+  saveReviewIndex(idx);
+  return { key: chosen.id, entry: idx[chosen.id], versionNum: chosen.versionNum };
+}
+
+/**
+ * Separate a single version out of a stack into its own standalone Reviewed card.
+ */
+export function unstackVersionFromStack(stackKey, versionId) {
+  const idx = loadReviewIndex();
+  const entry = idx[stackKey];
+  if (!entry) return null;
+  const versions = getEntryVersions(entry);
+  if (versions.length <= 1) return null;
+  const removed = versions.find((v) => v.id === versionId);
+  if (!removed) return null;
+  const remaining = versions.filter((v) => v.id !== versionId).map((v, i) => ({ ...v, versionNum: i + 1 }));
+  const nextTop = remaining[remaining.length - 1];
+
+  delete idx[stackKey];
+  idx[nextTop.id] = {
+    ...nextTop,
+    versions: remaining,
+    totalCommentCount: remaining.reduce((sum, v) => sum + (Number(v.commentCount) || 0), 0),
+    updatedAt: new Date().toISOString(),
+    trashed: Boolean(entry.trashed),
+    trashedAt: entry.trashedAt || null,
+  };
+  const standalone = { ...removed, versionNum: 1 };
+  idx[standalone.id] = {
+    ...standalone,
+    versions: [standalone],
+    totalCommentCount: Number(standalone.commentCount) || 0,
+    updatedAt: standalone.addedAt || new Date().toISOString(),
+    trashed: false,
+    trashedAt: null,
+  };
+  saveReviewIndex(idx);
+  return { remainingKey: nextTop.id, standaloneKey: standalone.id };
+}
+
 export function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function showToast(message, type = 'info', duration = 3200) {
+export function showToast(message, type = 'info', duration = 3200, action = null) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
   const el = document.createElement('div');
@@ -239,13 +575,28 @@ export function showToast(message, type = 'info', duration = 3200) {
       : type === 'warn'
       ? 'var(--amber-bright)'
       : 'var(--accent-hover)';
-  el.innerHTML = `<span class="status-dot" style="background:${dotColor};width:7px;height:7px;"></span><span></span>`;
-  el.lastElementChild.textContent = message;
-  container.appendChild(el);
-  setTimeout(() => {
+  el.innerHTML = `<span class="status-dot" style="background:${dotColor};width:7px;height:7px;flex-shrink:0;"></span><span class="toast-msg"></span>`;
+  el.querySelector('.toast-msg').textContent = message;
+
+  const dismiss = () => {
     el.style.opacity = '0';
     el.style.transform = 'translateY(6px)';
     el.style.transition = 'opacity 180ms ease, transform 180ms ease';
     setTimeout(() => el.remove(), 200);
-  }, duration);
+  };
+
+  if (action?.label && typeof action.onClick === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action-btn';
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => {
+      action.onClick();
+      dismiss();
+    });
+    el.appendChild(btn);
+  }
+
+  container.appendChild(el);
+  setTimeout(dismiss, duration);
 }
