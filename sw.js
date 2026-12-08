@@ -1,25 +1,26 @@
 /**
- * DriveFrame Service Worker v2.0 — Turbo Read-Ahead Byte-Range Streaming Engine
+ * DriveFrame Service Worker v2.1 — Turbo Read-Ahead Byte-Range Streaming Engine
  *
  * Eliminates micro-buffering on high-bitrate 4K (50–120 Mbps) & 1080p Google Drive videos:
- *   - Larger adaptive chunks (8 MB fast-start probe, 24 MB streaming windows)
- *   - Progressive shared chunk cache (join in-flight prefetches with 0ms wait!)
- *   - Rolling 2-chunk (48 MB) read-ahead prefetch pipeline ahead of playhead
+ *   - Tuned adaptive chunks (6 MB fast-start probe, 16 MB sequential streaming windows)
+ *   - Progressive shared chunk cache (join in-flight prefetches with 0ms wait)
+ *   - Gentle 1-chunk (16 MB) sequential read-ahead prefetch after initial header probe
  *   - Bounded 96 MB LRU cache for instant (<1ms) backward frame stepping & In/Out loops
- *   - Smart seek cancellation (aborts stale prefetches on far timeline jumps)
+ *   - Smart seek cancellation, upstream Content-Range reconciliation & ?bypass=1 pass-through
+ *   - Structured lastError & okResponses diagnostics for accurate player error recovery
  *   - Supports both OAuth Bearer (owner/signed-in) AND restricted Drive API Key (zero-login guests)
  *   - Same-origin stream URL keeps <canvas> untainted for full-res 4K PNG exports
  */
 
-const SW_VERSION = '2.0.0';
+const SW_VERSION = '2.1.0';
 const STREAM_MARKER = '/__drive_stream__/';
 
-const INITIAL_CHUNK_BYTES = 8 * 1024 * 1024;   // 8 MB fast initial burst
-const STREAM_CHUNK_BYTES = 24 * 1024 * 1024;   // 24 MB sequential chunks (fewer round-trips)
-const MAX_CHUNK_BYTES = 32 * 1024 * 1024;      // 32 MB max single range window
-const MAX_CACHE_BYTES = 96 * 1024 * 1024;      // Hard 96 MB RAM cap
-const SEEK_ABORT_DIST = 64 * 1024 * 1024;      // Cancel prefetches >64 MB from latest seek
-const PREFETCH_COUNT = 2;                      // Keep 2 upcoming chunks (48 MB) hot
+const INITIAL_CHUNK_BYTES = 6 * 1024 * 1024;    // 6 MB fast initial burst
+const STREAM_CHUNK_BYTES = 16 * 1024 * 1024;    // 16 MB sequential chunks (smooth & Drive-friendly)
+const MAX_CHUNK_BYTES = 24 * 1024 * 1024;       // 24 MB max single range window
+const MAX_CACHE_BYTES = 96 * 1024 * 1024;       // Hard 96 MB RAM cap
+const SEEK_ABORT_DIST = 48 * 1024 * 1024;       // Cancel prefetches >48 MB from latest seek
+const PREFETCH_COUNT = 1;                       // 1 sequential read-ahead window (avoids 3x burst 403/429!)
 
 let authState = {
   token: null,
@@ -36,14 +37,38 @@ const chunkCache = new Map();
 // Deduplicate concurrent fetch() calls for the same byte window before headers resolve
 const inFlightStarts = new Map();
 
-// Runtime telemetry reported to page HUD
+// Runtime telemetry reported to page HUD & error diagnostics
 let activeFileId = null;
+let lastError = null; // { fileId, status, reason, message, at }
 let streamStats = {
   hits: 0,
   misses: 0,
   prefetches: 0,
   lastBps: 0,
+  okResponses: 0,
 };
+
+function recordStreamError(fileId, status, rawText) {
+  let reason = status === 401 ? 'auth_required' : status === 429 ? 'rate_limit' : '';
+  let message = String(rawText || '').trim();
+  if (message.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(message);
+      const errObj = parsed?.error || {};
+      if (errObj.message) message = String(errObj.message);
+      if (Array.isArray(errObj.errors) && errObj.errors[0]?.reason) {
+        reason = String(errObj.errors[0].reason);
+      }
+    } catch {}
+  }
+  lastError = {
+    fileId: fileId || activeFileId || '',
+    status: Number(status) || 0,
+    reason,
+    message: message.slice(0, 260),
+    at: Date.now(),
+  };
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -203,7 +228,7 @@ function createSliceStream(entry, reqStart, reqEnd, requestSignal) {
             const sliceStart = pos - partBase;
             const remainingWanted = endExclusive - pos;
             const sliceEnd = Math.min(part.byteLength, sliceStart + remainingWanted);
-            const view = part.subarray(sliceStart, sliceEnd);
+            const view = part.slice(sliceStart, sliceEnd);
             pos += view.byteLength;
             entry.lastUsed = ++lruClock;
             controller.enqueue(view);
@@ -249,16 +274,20 @@ self.addEventListener('message', (event) => {
     if (data.resourceKeys && typeof data.resourceKeys === 'object') {
       authState.resourceKeys = { ...authState.resourceKeys, ...data.resourceKeys };
     }
+    lastError = null;
     if (event.ports?.[0]) {
       event.ports[0].postMessage({ ok: true, version: SW_VERSION });
     }
   } else if (data.type === 'CLEAR_TOKEN') {
     authState = { token: null, expiresAt: 0, apiKey: authState.apiKey || '', resourceKeys: {} };
     clearAllCache();
+    lastError = null;
+    streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0, okResponses: 0 };
     if (event.ports?.[0]) event.ports[0].postMessage({ ok: true });
   } else if (data.type === 'CLEAR_CACHE') {
     clearAllCache(data.keepFileId || null);
-    streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0 };
+    lastError = null;
+    streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0, okResponses: 0 };
     if (event.ports?.[0]) event.ports[0].postMessage({ ok: true });
   } else if (data.type === 'GET_STATS') {
     if (event.ports?.[0]) {
@@ -268,6 +297,7 @@ self.addEventListener('message', (event) => {
         cachedBytes: getCacheBytes(),
         chunkCount: chunkCache.size,
         ...streamStats,
+        lastError,
       });
     }
   } else if (data.type === 'PING') {
@@ -426,7 +456,9 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
 
     let auth = await requestAuthFromClients(false, useApiKeyOnly);
     if ((!useApiKeyOnly && !auth.token && !auth.apiKey) || (useApiKeyOnly && !auth.apiKey)) {
-      throw Object.assign(new Error('Google Drive authorization required'), { status: 401 });
+      const msg = 'Google Drive session expired — please sign in again.';
+      if (!isPrefetch) recordStreamError(fileId, 401, msg);
+      throw Object.assign(new Error(msg), { status: 401 });
     }
 
     const controller = new AbortController();
@@ -460,24 +492,68 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
 
     if (!upstream.ok && upstream.status !== 206) {
       const errText = await upstream.text().catch(() => upstream.statusText);
+      if (!isPrefetch) recordStreamError(fileId, upstream.status, errText);
       const err = new Error(errText || `Google Drive stream error (${upstream.status})`);
       err.status = upstream.status;
       throw err;
     }
 
-    const upstreamMime = upstream.headers.get('Content-Type');
+    const upstreamMime = (upstream.headers.get('Content-Type') || '').trim();
+    const lowerMime = upstreamMime.toLowerCase();
+    if (lowerMime.startsWith('application/json') || lowerMime.startsWith('text/html')) {
+      const errText = await upstream.text().catch(() => '');
+      const errStatus = upstream.status === 200 || upstream.status === 206 ? 502 : upstream.status;
+      if (!isPrefetch) {
+        recordStreamError(
+          fileId,
+          errStatus,
+          errText || `Google Drive returned ${upstreamMime} instead of video bytes.`
+        );
+      }
+      const err = new Error(errText || `Unexpected upstream content type: ${upstreamMime}`);
+      err.status = errStatus;
+      throw err;
+    }
+
     const contentType =
-      upstreamMime && upstreamMime !== 'application/octet-stream' && !upstreamMime.startsWith('text/')
+      upstreamMime && upstreamMime !== 'application/octet-stream' && !lowerMime.startsWith('text/')
         ? upstreamMime
         : mime;
 
+    // Reconcile actual byte range & total size from upstream so stale cached sizes never break Content-Range
+    let actualStart = start;
+    let actualEnd = end;
+    let actualTotal = totalSize;
+    const crHeader = upstream.headers.get('Content-Range');
+    const crMatch = crHeader && /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(crHeader.trim());
+    if (crMatch) {
+      actualStart = parseInt(crMatch[1], 10);
+      actualEnd = parseInt(crMatch[2], 10);
+      if (crMatch[3] !== '*') {
+        const parsedTotal = parseInt(crMatch[3], 10);
+        if (Number.isFinite(parsedTotal) && parsedTotal > 0) actualTotal = parsedTotal;
+      }
+    } else if (upstream.status === 200) {
+      const cl = parseInt(upstream.headers.get('Content-Length') || '0', 10);
+      actualStart = 0;
+      if (Number.isFinite(cl) && cl > 0) {
+        actualEnd = cl - 1;
+        actualTotal = cl;
+      }
+    }
+    const actualExpectedSize = Math.max(0, actualEnd - actualStart + 1);
+    const cacheKey = `${fileId}:${actualStart}-${actualEnd}`;
+
+    lastError = null;
+    streamStats.okResponses++;
+
     const entry = {
-      key,
+      key: cacheKey,
       fileId,
-      start,
-      end,
-      totalSize,
-      expectedSize,
+      start: actualStart,
+      end: actualEnd,
+      totalSize: actualTotal,
+      expectedSize: actualExpectedSize,
       contentType,
       status: upstream.status,
       parts: [],
@@ -491,7 +567,7 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
       lastUsed: ++lruClock,
     };
 
-    chunkCache.set(key, entry);
+    chunkCache.set(cacheKey, entry);
 
     // Pump upstream ReadableStream into `entry.parts` asynchronously
     const reader = upstream.body?.getReader();
@@ -519,8 +595,11 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
         }
         notifyWaiters(entry);
       } catch (err) {
+        if (err?.name !== 'AbortError' && !isPrefetch) {
+          recordStreamError(fileId, 502, err?.message || 'Google Drive stream interrupted');
+        }
         entry.error = err;
-        chunkCache.delete(key);
+        chunkCache.delete(cacheKey);
         notifyWaiters(entry);
       }
     })();
@@ -585,17 +664,19 @@ async function handleStreamRequest(request, url) {
   const declaredSize = Number(params.get('size')) || 0;
   const rk = params.get('rk') || null;
   const useApiKeyOnly = params.get('mode') === 'apikey';
+  const bypassCache = params.get('bypass') === '1';
   const urlKey = params.get('ak') || '';
   if (urlKey && !authState.apiKey) authState.apiKey = urlKey;
 
   // Flush old video's prefetch cache automatically on video switch
   if (activeFileId && activeFileId !== fileId) {
     clearAllCache(fileId);
-    streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0 };
+    lastError = null;
+    streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0, okResponses: 0 };
   }
   activeFileId = fileId;
 
-  if (request.method === 'HEAD' && declaredSize > 0) {
+  if (request.method === 'HEAD' && !bypassCache && declaredSize > 0) {
     return new Response(null, {
       status: 200,
       headers: {
@@ -608,7 +689,7 @@ async function handleStreamRequest(request, url) {
   }
 
   const incomingRange = request.headers.get('Range');
-  const parsedRange = parseAndClampRange(incomingRange, declaredSize);
+  const parsedRange = parseAndClampRange(incomingRange, bypassCache ? 0 : declaredSize);
 
   if (parsedRange?.invalid) {
     return new Response(null, {
@@ -617,8 +698,9 @@ async function handleStreamRequest(request, url) {
     });
   }
 
-  // Known totalSize + valid bounded range -> use Turbo Progressive Cache + Read-Ahead!
+  // Known totalSize + valid bounded range (and not bypassing cache) -> use Turbo Progressive Cache + Read-Ahead!
   if (
+    !bypassCache &&
     declaredSize > 0 &&
     parsedRange &&
     parsedRange.start !== null &&
@@ -635,28 +717,34 @@ async function handleStreamRequest(request, url) {
     const hit = findCoveringEntry(fileId, reqStart, reqEnd);
     if (hit) {
       streamStats.hits++;
-      const serveEnd = hit.serveEnd;
+      const isFull200 = hit.entry.status === 200 && reqStart === 0;
+      const serveEnd = isFull200 ? hit.entry.end : hit.serveEnd;
+      const resolvedTotal = hit.entry.totalSize || declaredSize;
       const bodyStream = createSliceStream(hit.entry, reqStart, serveEnd, request.signal);
-      if (!isTinyProbe) {
+      // Only prefetch sequential windows after initial t=0 header probe completes
+      if (!isTinyProbe && !isFull200 && reqStart > 0 && reqStart < resolvedTotal - 2 * 1024 * 1024) {
         schedulePrefetchAhead({
           fileId,
           afterByte: hit.entry.end + 1,
-          totalSize: declaredSize,
+          totalSize: resolvedTotal,
           mime: declaredMime,
           rk,
           useApiKeyOnly,
         });
       }
+      const resHeaders = {
+        'Content-Type': hit.entry.contentType || declaredMime,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(Math.max(0, serveEnd - reqStart + 1)),
+        'Cache-Control': 'no-store',
+        'X-DriveFrame-Cache': hit.entry.done ? 'HIT-MEM' : 'HIT-INFLIGHT',
+      };
+      if (!isFull200) {
+        resHeaders['Content-Range'] = `bytes ${reqStart}-${serveEnd}/${resolvedTotal}`;
+      }
       return new Response(bodyStream, {
-        status: 206,
-        headers: {
-          'Content-Type': hit.entry.contentType || declaredMime,
-          'Accept-Ranges': 'bytes',
-          'Content-Range': `bytes ${reqStart}-${serveEnd}/${declaredSize}`,
-          'Content-Length': String(serveEnd - reqStart + 1),
-          'Cache-Control': 'no-store',
-          'X-DriveFrame-Cache': hit.entry.done ? 'HIT-MEM' : 'HIT-INFLIGHT',
-        },
+        status: isFull200 ? 200 : 206,
+        headers: resHeaders,
       });
     }
 
@@ -681,35 +769,50 @@ async function handleStreamRequest(request, url) {
         isPrefetch: false,
       });
 
-      const serveEnd = Math.min(reqEnd, entry.end);
+      const resolvedTotal = entry.totalSize || declaredSize;
+      if (reqStart < entry.start || reqStart > entry.end) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${resolvedTotal}` },
+        });
+      }
+
+      const isFull200 = entry.status === 200 && reqStart === 0;
+      const serveEnd = isFull200 ? entry.end : Math.min(reqEnd, entry.end);
       const bodyStream = createSliceStream(entry, reqStart, serveEnd, request.signal);
 
-      // Kick off next 48 MB read-ahead immediately while current chunk plays!
-      if (!isTinyProbe && reqStart < declaredSize - 2 * 1024 * 1024) {
+      // Only prefetch when reqStart > 0 (never on initial reqStart === 0 probe — avoids 3x burst & moov-at-EOF waste)
+      if (!isTinyProbe && !isFull200 && reqStart > 0 && reqStart < resolvedTotal - 2 * 1024 * 1024) {
         schedulePrefetchAhead({
           fileId,
           afterByte: entry.end + 1,
-          totalSize: declaredSize,
+          totalSize: resolvedTotal,
           mime: declaredMime,
           rk,
           useApiKeyOnly,
         });
       }
 
+      const resHeaders = {
+        'Content-Type': entry.contentType || declaredMime,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(Math.max(0, serveEnd - reqStart + 1)),
+        'Cache-Control': 'no-store',
+        'X-DriveFrame-Cache': 'MISS',
+      };
+      if (!isFull200) {
+        resHeaders['Content-Range'] = `bytes ${reqStart}-${serveEnd}/${resolvedTotal}`;
+      }
       return new Response(bodyStream, {
-        status: 206,
-        headers: {
-          'Content-Type': entry.contentType || declaredMime,
-          'Accept-Ranges': 'bytes',
-          'Content-Range': `bytes ${reqStart}-${serveEnd}/${declaredSize}`,
-          'Content-Length': String(serveEnd - reqStart + 1),
-          'Cache-Control': 'no-store',
-          'X-DriveFrame-Cache': 'MISS',
-        },
+        status: isFull200 ? 200 : 206,
+        headers: resHeaders,
       });
     } catch (err) {
       if (err?.name === 'AbortError') {
         return new Response(null, { status: 499, statusText: 'Client Closed Request' });
+      }
+      if (!lastError || Date.now() - lastError.at > 2000 || lastError.fileId !== fileId) {
+        recordStreamError(fileId, err?.status || 502, err?.message || 'Drive stream error');
       }
       return new Response(err?.message || 'Drive stream error', {
         status: err?.status || 502,
@@ -718,39 +821,97 @@ async function handleStreamRequest(request, url) {
     }
   }
 
-  // Fallback pass-through when totalSize is unknown or no Range header supplied
+  // Fallback / ?bypass=1 direct pass-through (also handles unknown totalSize or un-ranged requests)
   try {
-    const auth = await requestAuthFromClients(false, useApiKeyOnly);
+    let auth = await requestAuthFromClients(false, useApiKeyOnly);
     if ((!useApiKeyOnly && !auth.token && !auth.apiKey) || (useApiKeyOnly && !auth.apiKey)) {
-      return new Response('Google Drive authorization required', { status: 401 });
+      const msg = 'Google Drive session expired — please sign in again.';
+      recordStreamError(fileId, 401, msg);
+      return new Response(msg, {
+        status: 401,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
     }
-    const spec = buildDriveUpstream(fileId, rk, parsedRange?.header || null, auth, useApiKeyOnly);
-    const upstream = await fetch(spec.driveUrl, {
-      method: 'GET',
+
+    const upstreamRange = parsedRange?.header || incomingRange || null;
+    let spec = buildDriveUpstream(fileId, rk, upstreamRange, auth, useApiKeyOnly);
+    let upstream = await fetch(spec.driveUrl, {
+      method: request.method === 'HEAD' ? 'HEAD' : 'GET',
       headers: spec.headers,
       mode: 'cors',
       credentials: 'omit',
       cache: 'no-store',
       signal: request.signal,
     });
+
+    if (upstream.status === 401 && !useApiKeyOnly) {
+      auth = await requestAuthFromClients(true, false);
+      if (auth.token) {
+        spec = buildDriveUpstream(fileId, rk, upstreamRange, auth, false);
+        upstream = await fetch(spec.driveUrl, {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers: spec.headers,
+          mode: 'cors',
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: request.signal,
+        });
+      }
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      const errText = await upstream.text().catch(() => upstream.statusText);
+      recordStreamError(fileId, upstream.status, errText);
+      return new Response(errText || `Google Drive stream error (${upstream.status})`, {
+        status: upstream.status,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+
+    const uMime = (upstream.headers.get('Content-Type') || '').trim();
+    const lowerMime = uMime.toLowerCase();
+    if (lowerMime.startsWith('application/json') || lowerMime.startsWith('text/html')) {
+      const errText = await upstream.text().catch(() => '');
+      const errStatus = upstream.status === 200 || upstream.status === 206 ? 502 : upstream.status;
+      recordStreamError(
+        fileId,
+        errStatus,
+        errText || `Google Drive returned ${uMime} instead of video bytes.`
+      );
+      return new Response(errText || `Unexpected upstream content type: ${uMime}`, {
+        status: errStatus,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+
+    lastError = null;
+    streamStats.okResponses++;
+
     const outHeaders = new Headers();
-    const uMime = upstream.headers.get('Content-Type');
     outHeaders.set(
       'Content-Type',
-      uMime && uMime !== 'application/octet-stream' && !uMime.startsWith('text/') ? uMime : declaredMime
+      uMime && uMime !== 'application/octet-stream' && !lowerMime.startsWith('text/') ? uMime : declaredMime
     );
     outHeaders.set('Accept-Ranges', 'bytes');
     outHeaders.set('Cache-Control', 'no-store');
-    if (upstream.headers.get('Content-Range')) {
+    outHeaders.set('X-DriveFrame-Cache', bypassCache ? 'BYPASS' : 'PASSTHROUGH');
+    if (upstream.status === 206 && upstream.headers.get('Content-Range')) {
       outHeaders.set('Content-Range', upstream.headers.get('Content-Range'));
     }
     if (upstream.headers.get('Content-Length')) {
       outHeaders.set('Content-Length', upstream.headers.get('Content-Length'));
     }
-    return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+    return new Response(request.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    });
   } catch (err) {
     if (err?.name === 'AbortError') return new Response(null, { status: 499 });
-    return new Response(`Stream proxy error: ${err?.message || err}`, { status: 502 });
+    recordStreamError(fileId, 502, err?.message || String(err));
+    return new Response(`Stream proxy error: ${err?.message || err}`, {
+      status: 502,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
   }
 }
 

@@ -13,7 +13,9 @@ import {
   revokeActiveStream,
   clearStreamCache,
   getStreamStats,
+  syncTokenToServiceWorker,
 } from './streamEngine.js';
+import { signInGoogle } from './driveApi.js';
 import { syncOverlayGeometry, renderAnnotations, setTool } from './annotations.js';
 import { DemoPlayer } from './demoData.js';
 
@@ -40,6 +42,8 @@ let lastBufSignature = '';
 let lastStatsFetchAt = 0;
 let cachedSwStats = null;
 let guestDirectFallbackUsed = false;
+let directBypassRetryUsed = false;
+let activeStreamBypass = false;
 let activeMediaLoaded = false;
 
 export function getDemoPlayer() {
@@ -105,12 +109,17 @@ function getActiveStreamPillSpec() {
   }
   if (state.playbackMode === 'blob') return { text: 'Original · Buffered RAM', cls: 'synced' };
   if (isCompanion) {
-    const usesTurbo = !state.guestMode || Boolean(getEffectiveApiKey());
+    const usesTurbo = !activeStreamBypass && (!state.guestMode || Boolean(getEffectiveApiKey()));
     return { text: `${label} · ${usesTurbo && state.swReady ? 'Turbo' : 'Direct'}`, cls: 'fhd' };
   }
   if (state.asset?.source === 'bridge') return { text: 'Original · Bridge 206', cls: 'synced' };
-  if (state.guestMode) return { text: 'Direct Guest · Turbo', cls: 'synced' };
-  return { text: state.swReady ? 'Original · Direct Turbo' : 'Original · Direct 206', cls: 'synced' };
+  if (state.guestMode) {
+    return { text: activeStreamBypass ? 'Direct Guest · 206' : 'Direct Guest · Turbo', cls: 'synced' };
+  }
+  return {
+    text: state.swReady && !activeStreamBypass ? 'Original · Direct Turbo' : 'Original · Direct 206',
+    cls: 'synced',
+  };
 }
 
 function syncTransportModeUi() {
@@ -383,7 +392,7 @@ export function flashHud(text) {
   flashTimer = setTimeout(() => el.classList.remove('show'), 720);
 }
 
-export function stopPlayback({ clearCache = false } = {}) {
+export function stopPlayback({ clearCache = false, keepFileId = null } = {}) {
   stopReverseShuttle();
   cancelRvfc();
   hideBufferingPill();
@@ -406,7 +415,7 @@ export function stopPlayback({ clearCache = false } = {}) {
   document.getElementById('hudBufferChip')?.classList.add('hidden');
   revokeActiveStream();
   if (clearCache) {
-    clearStreamCache().catch(() => {});
+    clearStreamCache(keepFileId).catch(() => {});
   }
 }
 
@@ -414,14 +423,16 @@ export async function loadAssetIntoPlayer(
   asset,
   preferredMode = null,
   initialTime = 0,
-  { autoPlay = false, preserveLoop = false, clearCache = false } = {}
+  { autoPlay = false, preserveLoop = false, clearCache = false, bypassCache = false, resetBypassRetry = false } = {}
 ) {
   const gen = ++activeLoadGen;
   const keepIn = preserveLoop ? state.inPoint : null;
   const keepOut = preserveLoop ? state.outPoint : null;
   const prevRate = preserveLoop ? state.playbackRate : 1;
 
-  stopPlayback({ clearCache });
+  // Never fire an unawaited clearStreamCache here — it can arrive at sw.js AFTER
+  // the new video starts fetching and abort its initial byte-range request!
+  stopPlayback({ clearCache: false });
 
   state.inPoint = keepIn;
   state.outPoint = keepOut;
@@ -429,10 +440,14 @@ export async function loadAssetIntoPlayer(
   state.duration = (asset.durationMs || 0) / 1000 || (preserveLoop ? state.duration : 0);
   state.paused = true;
   state.playbackRate = prevRate;
+  activeStreamBypass = Boolean(bypassCache);
   if (!preserveLoop) {
     state.fps = asset.fps || (window.DRIVEFRAME_CONFIG?.defaultFps ?? 24);
     guestDirectFallbackUsed = false;
+    directBypassRetryUsed = false;
     resetZoom();
+  } else if (resetBypassRetry) {
+    directBypassRetryUsed = false;
   }
 
   const fpsSel = document.getElementById('fpsSelect');
@@ -620,25 +635,48 @@ export async function loadAssetIntoPlayer(
       attachInitialSeekAndPlay(gen, initialTime, autoPlay);
     } catch (err) {
       if (gen !== activeLoadGen || err?.name === 'AbortError') return;
-      showCodecOrStreamError(asset, err.message);
+      if (err?.message === 'AUTH_REQUIRED') {
+        showCodecOrStreamError(
+          asset,
+          'Your 1-hour Google Drive sign-in token expired. Click Sign In & Resume to reconnect.',
+          { title: 'Google Drive session expired', primaryAction: 'signin' }
+        );
+      } else {
+        showCodecOrStreamError(asset, err.message);
+      }
     }
     return;
   }
 
-  // Default: Direct HTTP 206 Byte-Range Turbo Streaming (with 48 MB SW read-ahead prefetch)
+  // Default: Direct HTTP 206 Byte-Range Turbo Streaming (with 16 MB SW read-ahead prefetch)
   const useApiKeyOnly = Boolean(state.guestMode);
   const durEst = state.duration || (streamFile.durationMs || asset.durationMs || 0) / 1000;
   const mbpsStr = formatMbps(streamFile.size, durEst);
   showStateOverlay({
-    title: isCompanion ? `Switching to ${streamLabel}…` : 'Opening direct turbo stream…',
-    sub: `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — 48 MB read-ahead cache active.`,
+    title: bypassCache
+      ? isCompanion
+        ? `Retrying ${streamLabel} (pass-through)…`
+        : 'Retrying direct pass-through stream…'
+      : isCompanion
+      ? `Switching to ${streamLabel}…`
+      : 'Opening direct turbo stream…',
+    sub: bypassCache
+      ? `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — bypassing read-ahead cache for compatibility.`
+      : `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — 16 MB read-ahead cache active.`,
     spinner: true,
     actions: useApiKeyOnly
       ? [{ label: 'Use Drive Preview', onClick: () => fallbackGuestToProxy() }]
       : [],
   });
 
-  const streamUrl = await buildDirectDriveUrl(streamFile, { useApiKeyOnly });
+  if (clearCache || bypassCache || resetBypassRetry) {
+    // Wait for SW cache flush BEFORE opening the new <video src> so it can never abort our new fetch
+    const keepId = bypassCache || resetBypassRetry ? null : streamFile.id;
+    await clearStreamCache(keepId).catch(() => {});
+    if (gen !== activeLoadGen) return;
+  }
+
+  const streamUrl = await buildDirectDriveUrl(streamFile, { useApiKeyOnly, bypassCache });
   if (gen !== activeLoadGen) return;
 
   if (!streamUrl) {
@@ -695,28 +733,123 @@ function attachInitialSeekAndPlay(gen, initialTime, autoPlay) {
   videoEl.addEventListener('loadedmetadata', onMeta, { once: true });
 }
 
-function showCodecOrStreamError(asset, message) {
+function showCodecOrStreamError(
+  asset,
+  message,
+  {
+    title = 'Could not decode stream in this browser',
+    mode = state.playbackMode || 'direct',
+    primaryAction = 'retry',
+    showSignIn = false,
+    showRetry = true,
+    showCompat = false,
+    showBuffer = !state.guestMode && asset?.source === 'drive',
+    showAdaptive = asset?.source === 'drive' || asset?.source === 'bridge',
+  } = {}
+) {
+  const retryMode = mode === 'direct' || String(mode).startsWith('companion:') ? mode : 'direct';
   const lighter = findLighterCompanion();
-  const actions = [
-    { label: 'Retry Direct Turbo', cls: 'btn-primary', onClick: () => loadAssetIntoPlayer(asset, 'direct', state.currentTime, { preserveLoop: true }) },
-  ];
-  if (lighter) {
+  const actions = [];
+
+  const pushAdaptive = (cls) => {
+    if (!showAdaptive) return;
+    actions.push({
+      label: 'Use Drive Adaptive Player',
+      cls,
+      onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime, { preserveLoop: true }),
+    });
+  };
+  const pushSignIn = (cls) => {
+    actions.push({
+      label: primaryAction === 'signin' ? 'Sign In & Resume' : 'Sign In Again',
+      cls,
+      onClick: async () => {
+        try {
+          await signInGoogle({ prompt: '' });
+          await syncTokenToServiceWorker();
+          showToast('Reconnected to Google Drive — resuming video.', 'success', 2600);
+          loadAssetIntoPlayer(asset, retryMode, state.currentTime, {
+            preserveLoop: true,
+            clearCache: true,
+            resetBypassRetry: true,
+          });
+        } catch (err) {
+          showToast(err?.message || 'Sign-in cancelled.', 'warn', 3600);
+        }
+      },
+    });
+  };
+  const pushCompanion = (cls) => {
+    if (!lighter) return;
     actions.push({
       label: `Try ${lighter.label} (${formatBytes(lighter.size)})`,
-      cls: 'btn-amber',
-      onClick: () => loadAssetIntoPlayer(asset, `companion:${lighter.id}`, state.currentTime, { preserveLoop: true }),
+      cls,
+      onClick: () =>
+        loadAssetIntoPlayer(asset, `companion:${lighter.id}`, state.currentTime, {
+          preserveLoop: true,
+          resetBypassRetry: true,
+        }),
     });
+  };
+  const pushRetry = (cls) => {
+    if (!showRetry) return;
+    actions.push({
+      label: 'Retry Direct Turbo',
+      cls,
+      onClick: () =>
+        loadAssetIntoPlayer(asset, retryMode, state.currentTime, {
+          preserveLoop: true,
+          clearCache: true,
+          bypassCache: false,
+          resetBypassRetry: true,
+        }),
+    });
+  };
+  const pushCompat = () => {
+    if (!showCompat) return;
+    actions.push({
+      label: 'Direct Pass-Through (Compat)',
+      cls: 'btn-secondary',
+      onClick: () =>
+        loadAssetIntoPlayer(asset, retryMode, state.currentTime, {
+          preserveLoop: true,
+          bypassCache: true,
+        }),
+    });
+  };
+
+  if (primaryAction === 'signin') {
+    pushSignIn('btn-primary');
+    pushAdaptive('btn-secondary');
+  } else if (primaryAction === 'adaptive') {
+    pushAdaptive('btn-primary');
+    pushCompanion('btn-amber');
+    pushRetry('btn-secondary');
+    pushCompat();
+    if (showSignIn) pushSignIn('btn-secondary');
+  } else if (primaryAction === 'companion' && lighter) {
+    pushCompanion('btn-primary');
+    pushAdaptive('btn-amber');
+    pushRetry('btn-secondary');
+  } else {
+    pushRetry('btn-primary');
+    pushCompat();
+    pushCompanion('btn-amber');
+    if (showSignIn) pushSignIn('btn-secondary');
+    if (showBuffer) {
+      actions.push({
+        label: 'Buffer Full Original',
+        onClick: () => loadAssetIntoPlayer(asset, 'blob', state.currentTime, { preserveLoop: true }),
+      });
+    }
+    pushAdaptive(lighter ? 'btn-secondary' : 'btn-amber');
   }
-  if (!state.guestMode) {
-    actions.push({ label: 'Buffer Full Original', onClick: () => loadAssetIntoPlayer(asset, 'blob', state.currentTime, { preserveLoop: true }) });
-  }
-  actions.push({ label: 'Use Drive Adaptive Player', cls: lighter ? 'btn-secondary' : 'btn-amber', onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime, { preserveLoop: true }) });
 
   showStateOverlay({
-    title: 'Could not decode stream in this browser',
+    title,
     sub:
       message ||
-      'This file may use a cinema codec browsers cannot decode natively (e.g. ProRes, DNxHR, or MKV/AC-3), hit Google Drive download quota, or access expired.',
+      'This file may use a cinema codec browsers cannot decode natively (e.g. Sony 10-bit 4:2:2 XAVC, ProRes, HEVC, or MKV), hit Google Drive download quota, or access expired.',
     spinner: false,
     actions,
   });
@@ -885,8 +1018,17 @@ function bindVideoEvents() {
     }
   });
 
-  videoEl.addEventListener('error', () => {
+  videoEl.addEventListener('error', async () => {
+    // Ignore spurious async MEDIA_ERR_SRC_NOT_SUPPORTED fired right after stopPlayback() clears src
+    if (!videoEl.getAttribute('src')) return;
     if (!state.asset || state.playbackMode === 'demo' || state.playbackMode === 'proxy') return;
+
+    const errGen = activeLoadGen;
+    const asset = state.asset;
+    const mode = state.playbackMode;
+    const activeId = state.activeStreamFileId || asset.id;
+    const code = videoEl.error?.code;
+
     clearGuestProbeTimer();
     hideBufferingPill();
 
@@ -894,7 +1036,7 @@ function bindVideoEvents() {
     // - `direct` (API key) failed -> try `proxy` with notice
     // - `public-direct` (silent zero-setup probe) failed -> drop silently into `proxy`
     if (state.guestMode && !guestDirectFallbackUsed) {
-      const wasApiKey = state.playbackMode === 'direct' && Boolean(getEffectiveApiKey());
+      const wasApiKey = mode === 'direct' && Boolean(getEffectiveApiKey());
       fallbackGuestToProxy(
         wasApiKey
           ? 'Direct API-key stream unavailable (quota or referrer restriction) — switched to Drive Preview.'
@@ -903,16 +1045,155 @@ function bindVideoEvents() {
       return;
     }
 
-    const code = videoEl.error?.code;
+    const isSwDirect = asset.source === 'drive' && (mode === 'direct' || mode.startsWith('companion:'));
+    const swStats = isSwDirect && state.swReady ? await getStreamStats().catch(() => null) : null;
+    if (errGen !== activeLoadGen) return;
+
+    const swErr =
+      swStats?.lastError &&
+      Date.now() - swStats.lastError.at < 20000 &&
+      (!swStats.lastError.fileId || swStats.lastError.fileId === activeId)
+        ? swStats.lastError
+        : null;
+    const okResponses = Number(swStats?.okResponses) || 0;
+
+    // 1. Expired Google OAuth token / unauthorized session
+    if (swErr?.status === 401 && !state.guestMode) {
+      showCodecOrStreamError(
+        asset,
+        'Your 1-hour Google Drive sign-in token expired. Click Sign In & Resume to reconnect and continue right at this frame.',
+        {
+          title: 'Google Drive session expired',
+          mode,
+          primaryAction: 'signin',
+        }
+      );
+      return;
+    }
+
+    // 2. Deleted / moved file or revoked permission
+    if (swErr?.status === 404) {
+      showCodecOrStreamError(
+        asset,
+        swErr.message || 'This file was moved, deleted, or your Google account no longer has access to it.',
+        {
+          title: 'File not found or access removed in Google Drive',
+          mode,
+          primaryAction: 'retry',
+          showBuffer: false,
+        }
+      );
+      return;
+    }
+
+    const errSummary = `${swErr?.reason || ''} ${swErr?.message || ''}`;
+    const isDownloadQuota = /downloadQuotaExceeded|quotaExceeded/i.test(errSummary);
+    const isRateLimit = swErr?.status === 429 || /userRateLimitExceeded|rateLimitExceeded/i.test(errSummary);
+    const isPermDenied = swErr?.status === 403 && !isDownloadQuota && !isRateLimit;
+
+    // 3. Auto-retry once via pure v1 pass-through (?bypass=1) on transient SW/cache failures
+    //    (skip on 401, 404, hard downloadQuotaExceeded, 403 permission denial, or genuine codec failure where bytes arrived cleanly)
+    const shouldAutoBypass =
+      isSwDirect &&
+      !state.guestMode &&
+      !activeStreamBypass &&
+      !directBypassRetryUsed &&
+      !isDownloadQuota &&
+      !isPermDenied &&
+      (okResponses === 0 || (swErr && (swErr.status >= 500 || isRateLimit || swErr.status === 0)));
+
+    if (shouldAutoBypass) {
+      directBypassRetryUsed = true;
+      if (isRateLimit) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (errGen !== activeLoadGen) return;
+      }
+      showToast('Retrying with direct pass-through stream…', 'info', 2600);
+      loadAssetIntoPlayer(asset, mode, state.currentTime, {
+        preserveLoop: true,
+        bypassCache: true,
+      });
+      return;
+    }
+
+    // 4. Google Drive quota / rate limit / download restriction
+    if (isDownloadQuota || isRateLimit) {
+      const lighter = findLighterCompanion();
+      showCodecOrStreamError(
+        asset,
+        `${swErr?.message || 'Google Drive temporarily throttled direct streaming for this file.'} Switch to ${
+          lighter ? `${lighter.label} or ` : ''
+        }Drive Adaptive Player to keep reviewing without waiting.`,
+        {
+          title: isDownloadQuota ? 'Google Drive download quota reached' : 'Google Drive rate limit reached',
+          mode,
+          primaryAction: lighter ? 'companion' : 'adaptive',
+          showBuffer: false,
+        }
+      );
+      return;
+    }
+
+    if (isPermDenied) {
+      showCodecOrStreamError(
+        asset,
+        swErr?.message || 'Google Drive blocked direct download for this file (viewer download may be disabled or access changed).',
+        {
+          title: 'Direct download restricted by Google Drive',
+          mode,
+          primaryAction: 'adaptive',
+          showSignIn: !state.guestMode,
+          showBuffer: false,
+        }
+      );
+      return;
+    }
+
+    // 5. Video bytes streamed cleanly from Drive (okResponses > 0, no SW error) -> genuine browser codec mismatch!
+    if (isSwDirect && !swErr && okResponses > 0 && (code === 4 || code === 3)) {
+      showCodecOrStreamError(
+        asset,
+        'Video data streamed cleanly from Google Drive, so this browser cannot decode its codec natively (common with Sony 10-bit 4:2:2 XAVC camera files, HEVC/H.265, ProRes, or MKV). Use Drive Adaptive Player to watch Google Drive’s transcoded stream with all comments & drawings.',
+        {
+          title: 'Browser cannot decode this video codec natively',
+          mode,
+          primaryAction: 'adaptive',
+          showCompat: !activeStreamBypass,
+          showBuffer: false,
+        }
+      );
+      return;
+    }
+
+    // 6. Other reported upstream SW error (e.g. 500/502/503/network)
+    if (swErr) {
+      const detail = swErr.message || 'Temporary Google Drive or network error.';
+      showCodecOrStreamError(
+        asset,
+        `Google Drive returned HTTP ${swErr.status || 'ERR'}${swErr.reason ? ` (${swErr.reason})` : ''}: ${detail}`,
+        {
+          title: 'Google Drive stream interrupted',
+          mode,
+          primaryAction: 'retry',
+          showCompat: isSwDirect && !activeStreamBypass,
+        }
+      );
+      return;
+    }
+
+    // 7. Generic fallback (local files, RAM blob, local bridge, or SW inactive)
     const msg =
       code === 4
-        ? 'Format/codec not natively supported by this browser (e.g. ProRes/MKV/HEVC), unauthorized stream, or Drive quota limit.'
+        ? 'Format/codec not natively supported by this browser (e.g. Sony 10-bit 4:2:2 XAVC, ProRes, HEVC, or MKV), unauthorized stream, or Drive quota limit.'
         : code === 2
         ? 'Network interruption while streaming from Google Drive.'
         : code === 3
         ? 'Video decode error on this frame.'
         : 'Could not play original stream.';
-    showCodecOrStreamError(state.asset, msg);
+    showCodecOrStreamError(asset, msg, {
+      mode,
+      showCompat: isSwDirect && !activeStreamBypass,
+    });
   });
 }
 
@@ -1434,6 +1715,7 @@ function bindTransportControls() {
     loadAssetIntoPlayer(state.asset, nextMode, state.currentTime, {
       autoPlay: wasPlaying,
       preserveLoop: true,
+      resetBypassRetry: nextMode !== 'proxy',
     });
   });
 

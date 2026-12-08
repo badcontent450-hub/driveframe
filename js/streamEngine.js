@@ -131,7 +131,7 @@ function updateSwPill() {
   } else if (state.swReady) {
     pill.className = 'spec-pill synced';
     pill.innerHTML = `<span class="status-dot"></span><span>Direct 4K Turbo</span>`;
-    pill.title = 'Service Worker v2 active — 24 MB read-ahead prefetch + 96 MB LRU cache for smooth 4K playback';
+    pill.title = 'Service Worker v2.1 active — 16 MB read-ahead prefetch + 96 MB LRU cache for smooth 4K playback';
   } else {
     pill.className = 'spec-pill';
     pill.innerHTML = `<span class="status-dot"></span><span>Buffer / Local Mode</span>`;
@@ -154,7 +154,7 @@ export function revokeActiveStream() {
  * Build the direct byte-range stream URL for a Google Drive file (or companion rendition).
  * Supports both signed-in OAuth AND zero-login guest API key streaming.
  */
-export async function buildDirectDriveUrl(fileMeta, { useApiKeyOnly = false } = {}) {
+export async function buildDirectDriveUrl(fileMeta, { useApiKeyOnly = false, bypassCache = false } = {}) {
   if (fileMeta.source === 'bridge') {
     const qs = new URLSearchParams({
       size: String(fileMeta.size || 0),
@@ -170,7 +170,7 @@ export async function buildDirectDriveUrl(fileMeta, { useApiKeyOnly = false } = 
     await initStreamEngine();
   }
 
-  // If SW is ready, always prefer SW so we get 48 MB read-ahead prefetching + untainted canvas!
+  // If SW is ready, always prefer SW so we get read-ahead prefetching + untainted canvas!
   if (navigator.serviceWorker?.controller) {
     await syncTokenToServiceWorker();
     const qs = new URLSearchParams({
@@ -178,9 +178,8 @@ export async function buildDirectDriveUrl(fileMeta, { useApiKeyOnly = false } = 
     });
     if (fileMeta.size > 0) qs.set('size', String(fileMeta.size));
     if (fileMeta.resourceKey) qs.set('rk', fileMeta.resourceKey);
-    if (useApiKeyOnly) {
-      qs.set('mode', 'apikey');
-    }
+    if (useApiKeyOnly) qs.set('mode', 'apikey');
+    if (bypassCache) qs.set('bypass', '1');
     return `./__drive_stream__/${encodeURIComponent(fileMeta.id)}?${qs}`;
   }
 

@@ -625,7 +625,7 @@ async function bootstrap() {
   initShareModal();
   initLibrary({
     onOpenAsset: (asset, initialTime) => openAsset(asset, initialTime),
-    onOpenDriveFileId: (id) => openDriveFileById(id),
+    onOpenDriveFileId: (id, rk, t) => openDriveFileById(id, rk || null, t || 0),
     onOpenLocalFile: (file) => openLocalVideoFile(file),
   });
   initDragAndDrop();

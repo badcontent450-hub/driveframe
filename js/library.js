@@ -82,6 +82,10 @@ function openReviewedAsset(v, initialTime = 0) {
     document.getElementById('localFileInput')?.click();
     return;
   }
+  if (hydrated.source === 'drive' && !isSignedIn() && !state.localBridgeAvailable) {
+    window.__dfOpenDriveFileId?.(hydrated.id, hydrated.resourceKey || null, initialTime);
+    return;
+  }
   const t = initialTime > 0 ? initialTime : hydrated.isDemo && hydrated.id === 'demo_nordic_cut_4k' ? 1.5 : 0;
   window.__dfOpenAsset?.(hydrated, t);
 }
@@ -201,8 +205,9 @@ export function initLibrary({ onOpenAsset, onOpenDriveFileId, onOpenLocalFile })
 
   initVersionModal();
 
-  // Store callback reference for card clicks
+  // Store callback references for card clicks & signed-out Reviewed cards
   window.__dfOpenAsset = onOpenAsset;
+  window.__dfOpenDriveFileId = onOpenDriveFileId;
   updateAccountCard();
   renderLibraryContent();
 }
