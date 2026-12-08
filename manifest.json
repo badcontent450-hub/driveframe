@@ -1,0 +1,17 @@
+{
+  "name": "DriveFrame — Direct 4K Video Review for Google Drive",
+  "short_name": "DriveFrame",
+  "description": "Frame-accurate 4K and 1080p video review, drawing annotations, and timestamped feedback directly on your Google Drive videos with zero re-uploading.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#07080A",
+  "theme_color": "#0D0F12",
+  "orientation": "any",
+  "icons": [
+    { "src": "./assets/icon-64.png", "sizes": "64x64", "type": "image/png" },
+    { "src": "./assets/icon-128.png", "sizes": "128x128", "type": "image/png" },
+    { "src": "./assets/icon-256.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

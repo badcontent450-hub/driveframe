@@ -1,0 +1,514 @@
+/**
+ * Google Drive API v3 + Google Identity Services (GIS) OAuth + Cloud Review Sync
+ * Also auto-detects optional local bridge (`server.mjs --gdrive-cli`) when running locally.
+ */
+
+import { state, emit, showToast, STORAGE_KEYS } from './state.js';
+import { formatTimecode } from './timecode.js';
+
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+const REVIEW_FOLDER_NAME = (window.DRIVEFRAME_CONFIG && window.DRIVEFRAME_CONFIG.reviewFolderName) || 'DriveFrame_Reviews';
+
+const FILE_FIELDS =
+  'id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink,iconLink,webViewLink,starred,driveId,parents,resourceKey,videoMediaMetadata(width,height,durationMillis),capabilities(canComment,canEdit)';
+
+let tokenClient = null;
+let cachedTokenClientKey = '';
+let cachedReviewFolderId = null;
+let refreshPromise = null;
+
+function buildScopes() {
+  const scopes = [
+    'https://www.googleapis.com/auth/drive',
+    'https://www.googleapis.com/auth/userinfo.profile',
+    'https://www.googleapis.com/auth/userinfo.email',
+  ];
+  if (state.includeInstallScope) {
+    // Registers the app in Google Drive's native "Open with" menu once Drive UI integration is enabled
+    scopes.push('https://www.googleapis.com/auth/drive.install');
+  }
+  return scopes.join(' ');
+}
+
+function waitForGsi(timeoutMs = 7000) {
+  return new Promise((resolve, reject) => {
+    if (window.google?.accounts?.oauth2) return resolve(window.google.accounts.oauth2);
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (window.google?.accounts?.oauth2) {
+        clearInterval(timer);
+        resolve(window.google.accounts.oauth2);
+      } else if (Date.now() - start > timeoutMs) {
+        clearInterval(timer);
+        reject(new Error('Google Identity Services script failed to load. Check internet connection or ad-blocker.'));
+      }
+    }, 100);
+  });
+}
+
+export function isSignedIn() {
+  return Boolean(state.accessToken && Date.now() < state.tokenExpiresAt - 10000);
+}
+
+/**
+ * Request an OAuth 2.0 access token via Google Identity Services popup (or silent refresh).
+ */
+export async function signInGoogle({ silent = false, prompt = '' } = {}) {
+  if (!state.clientId) {
+    throw new Error('NO_CLIENT_ID');
+  }
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const oauth2 = await waitForGsi();
+    const scopeStr = buildScopes();
+    const clientKey = `${state.clientId}::${scopeStr}`;
+
+    return new Promise((resolve, reject) => {
+      const handleResponse = async (resp) => {
+        if (resp.error) {
+          reject(new Error(resp.error_description || resp.error));
+          return;
+        }
+        state.accessToken = resp.access_token;
+        const expiresInSec = Number(resp.expires_in) || 3599;
+        state.tokenExpiresAt = Date.now() + expiresInSec * 1000;
+        cachedReviewFolderId = null;
+
+        try {
+          sessionStorage.setItem(
+            'driveframe_session_tok',
+            JSON.stringify({ token: state.accessToken, expiresAt: state.tokenExpiresAt })
+          );
+        } catch {}
+
+        if (!state.user) {
+          await fetchUserProfile().catch(() => {});
+        }
+        emit('auth:changed', { signedIn: true, user: state.user });
+        resolve(state.accessToken);
+      };
+
+      if (!tokenClient || cachedTokenClientKey !== clientKey) {
+        cachedTokenClientKey = clientKey;
+        tokenClient = oauth2.initTokenClient({
+          client_id: state.clientId,
+          scope: scopeStr,
+          callback: handleResponse,
+          error_callback: (err) => {
+            reject(new Error(err?.message || err?.type || 'Sign-in cancelled'));
+          },
+        });
+      } else {
+        tokenClient.callback = handleResponse;
+      }
+
+      tokenClient.requestAccessToken({
+        prompt: silent ? 'none' : prompt || (state.user ? '' : 'consent'),
+        hint: state.user?.email || undefined,
+      });
+    });
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
+}
+
+export async function restoreSessionToken() {
+  try {
+    const raw = sessionStorage.getItem('driveframe_session_tok');
+    if (!raw) return false;
+    const { token, expiresAt } = JSON.parse(raw);
+    if (!token || !expiresAt || Date.now() > expiresAt - 30000) {
+      sessionStorage.removeItem('driveframe_session_tok');
+      return false;
+    }
+    state.accessToken = token;
+    state.tokenExpiresAt = expiresAt;
+    await fetchUserProfile();
+    emit('auth:changed', { signedIn: true, user: state.user });
+    return true;
+  } catch {
+    state.accessToken = null;
+    state.tokenExpiresAt = 0;
+    return false;
+  }
+}
+
+export async function ensureFreshToken(forceRefresh = false) {
+  if (!forceRefresh && isSignedIn()) return state.accessToken;
+  if (!state.clientId) return null;
+  try {
+    return await signInGoogle({ silent: true });
+  } catch {
+    return isSignedIn() ? state.accessToken : null;
+  }
+}
+
+export function signOutGoogle() {
+  const tok = state.accessToken;
+  state.accessToken = null;
+  state.tokenExpiresAt = 0;
+  state.user = null;
+  cachedReviewFolderId = null;
+  try {
+    sessionStorage.removeItem('driveframe_session_tok');
+  } catch {}
+  if (tok && window.google?.accounts?.oauth2?.revoke) {
+    try {
+      window.google.accounts.oauth2.revoke(tok, () => {});
+    } catch {}
+  }
+  emit('auth:changed', { signedIn: false, user: null });
+}
+
+async function driveFetch(url, options = {}, retryOn401 = true) {
+  const token = await ensureFreshToken(false);
+  if (!token) throw new Error('AUTH_REQUIRED');
+
+  const headers = new Headers(options.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+
+  const rkPairs = Object.entries(state.resourceKeys || {})
+    .filter(([, v]) => Boolean(v))
+    .slice(0, 20)
+    .map(([k, v]) => `${k}/${v}`);
+  if (rkPairs.length > 0 && !headers.has('X-Goog-Drive-Resource-Keys')) {
+    headers.set('X-Goog-Drive-Resource-Keys', rkPairs.join(','));
+  }
+
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 && retryOn401) {
+    const fresh = await ensureFreshToken(true);
+    if (fresh) {
+      return driveFetch(url, options, false);
+    }
+    signOutGoogle();
+    throw new Error('AUTH_EXPIRED');
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const msg = body?.error?.message || `Google Drive API error (${res.status})`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return res;
+}
+
+export async function fetchUserProfile() {
+  const res = await driveFetch('https://www.googleapis.com/oauth2/v3/userinfo');
+  const data = await res.json();
+  state.user = {
+    name: data.name || data.email || 'Google User',
+    email: data.email || '',
+    picture: data.picture || '',
+  };
+  if (!localStorage.getItem(STORAGE_KEYS.reviewerName) && state.user.name) {
+    state.reviewerName = state.user.name;
+    const inp = document.getElementById('reviewerNameInput');
+    if (inp) inp.value = state.reviewerName;
+  }
+  return state.user;
+}
+
+/**
+ * Normalize a Google Drive v3 File resource into a DriveFrame asset object
+ */
+export function normalizeDriveFile(f, source = 'drive') {
+  const vm = f.videoMediaMetadata || {};
+  return {
+    id: f.id,
+    name: f.name || 'Untitled Video',
+    source,
+    mimeType: f.mimeType || 'video/mp4',
+    size: Number(f.size) || 0,
+    modifiedTime: f.modifiedTime || f.createdTime || '',
+    thumbnailLink: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s640') : '',
+    webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+    starred: Boolean(f.starred),
+    driveId: f.driveId || null,
+    parents: f.parents || [],
+    resourceKey: f.resourceKey || state.resourceKeys[f.id] || null,
+    width: Number(vm.width) || 0,
+    height: Number(vm.height) || 0,
+    durationMs: Number(vm.durationMillis) || 0,
+    canComment: f.capabilities?.canComment !== false,
+    canEdit: f.capabilities?.canEdit !== false,
+  };
+}
+
+export async function getDriveFileMetadata(fileId, resourceKey = null) {
+  if (resourceKey) {
+    state.resourceKeys[fileId] = resourceKey;
+  }
+  if (state.localBridgeAvailable && !isSignedIn()) {
+    const r = await fetch(`./api/drive/file/${encodeURIComponent(fileId)}`);
+    if (!r.ok) throw new Error(`Could not load file metadata (${r.status})`);
+    const f = await r.json();
+    return normalizeDriveFile(f, 'bridge');
+  }
+  const params = new URLSearchParams({
+    fields: FILE_FIELDS,
+    supportsAllDrives: 'true',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params}`);
+  const f = await res.json();
+  return normalizeDriveFile(f, 'drive');
+}
+
+export async function listSharedDrives() {
+  if (state.localBridgeAvailable && !isSignedIn()) {
+    const r = await fetch('./api/drive/drives');
+    if (!r.ok) return [];
+    const data = await r.json();
+    return data.drives || [];
+  }
+  const params = new URLSearchParams({ pageSize: '50', fields: 'drives(id,name)' });
+  const res = await driveFetch(`${DRIVE_API}/drives?${params}`);
+  const data = await res.json();
+  return data.drives || [];
+}
+
+function escapeQueryStr(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * List Drive videos (and folders when browsing My Drive or a Shared Drive)
+ */
+export async function listDriveItems({
+  source = 'all',
+  folderId = 'root',
+  search = '',
+  sort = 'modified',
+  pageToken = null,
+} = {}) {
+  // Optional local bridge fallback (when user runs `node server.mjs --gdrive-cli`)
+  if (state.localBridgeAvailable && !isSignedIn()) {
+    const qs = new URLSearchParams({ source, folderId, search, sort });
+    const r = await fetch(`./api/drive/list?${qs}`);
+    if (!r.ok) throw new Error(`Local Drive bridge error (${r.status})`);
+    const data = await r.json();
+    return {
+      folders: data.folders || [],
+      videos: (data.videos || []).map((f) => normalizeDriveFile(f, 'bridge')),
+      nextPageToken: null,
+    };
+  }
+
+  const orderBy =
+    sort === 'name'
+      ? 'folder,name_natural'
+      : sort === 'size'
+      ? 'folder,quotaBytesUsed desc'
+      : 'folder,modifiedTime desc';
+
+  const isFolderMode = source === 'mydrive' || source.startsWith('drive:');
+  const videoClause = `(mimeType contains 'video/' or fileExtension = 'mp4' or fileExtension = 'mov' or fileExtension = 'webm' or fileExtension = 'mkv' or fileExtension = 'm4v')`;
+  const clauses = ['trashed = false'];
+
+  if (search.trim()) {
+    clauses.push(`name contains '${escapeQueryStr(search.trim())}'`);
+    clauses.push(videoClause);
+  } else if (isFolderMode) {
+    clauses.push(`'${escapeQueryStr(folderId)}' in parents`);
+    clauses.push(`(mimeType = 'application/vnd.google-apps.folder' or ${videoClause})`);
+  } else if (source === 'shared') {
+    clauses.push('sharedWithMe = true');
+    clauses.push(videoClause);
+  } else if (source === 'starred') {
+    clauses.push('starred = true');
+    clauses.push(videoClause);
+  } else {
+    clauses.push(videoClause);
+  }
+
+  const params = new URLSearchParams({
+    q: clauses.join(' and '),
+    fields: `nextPageToken,files(${FILE_FIELDS})`,
+    pageSize: source === 'recent' ? '36' : '60',
+    orderBy: search.trim() ? 'modifiedTime desc' : orderBy,
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+
+  if (source.startsWith('drive:')) {
+    params.set('corpora', 'drive');
+    params.set('driveId', source.slice('drive:'.length));
+  } else if (source === 'all' || source === 'recent' || search.trim()) {
+    params.set('corpora', 'allDrives');
+  }
+
+  if (pageToken) params.set('pageToken', pageToken);
+
+  const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+  const data = await res.json();
+  const files = data.files || [];
+
+  const folders = files
+    .filter((f) => f.mimeType === 'application/vnd.google-apps.folder')
+    .map((f) => ({ id: f.id, name: f.name, driveId: f.driveId || null }));
+
+  const videos = files
+    .filter((f) => f.mimeType !== 'application/vnd.google-apps.folder')
+    .map((f) => normalizeDriveFile(f, 'drive'));
+
+  return { folders, videos, nextPageToken: data.nextPageToken || null };
+}
+
+/* ==========================================================================
+   ZERO-DATABASE CLOUD REVIEW SYNC (DriveFrame_Reviews/review_<fileId>.json)
+   ========================================================================== */
+
+async function ensureReviewFolder() {
+  if (cachedReviewFolderId) return cachedReviewFolderId;
+  const q = `name = '${escapeQueryStr(REVIEW_FOLDER_NAME)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const params = new URLSearchParams({ q, fields: 'files(id,name)', pageSize: '5' });
+  const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+  const data = await res.json();
+  if (data.files && data.files.length > 0) {
+    cachedReviewFolderId = data.files[0].id;
+    return cachedReviewFolderId;
+  }
+
+  const createRes = await driveFetch(`${DRIVE_API}/files?fields=id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: REVIEW_FOLDER_NAME,
+      mimeType: 'application/vnd.google-apps.folder',
+      description: 'DriveFrame video review annotations and timestamped comments (JSON sidecars).',
+    }),
+  });
+  const created = await createRes.json();
+  cachedReviewFolderId = created.id;
+  return cachedReviewFolderId;
+}
+
+export async function loadReviewFromDrive(videoFileId) {
+  if (!isSignedIn()) return null;
+  try {
+    const fileName = `review_${videoFileId}.json`;
+    const q = `name = '${escapeQueryStr(fileName)}' and trashed = false`;
+    const params = new URLSearchParams({
+      q,
+      fields: 'files(id,name,modifiedTime)',
+      pageSize: '3',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+    const data = await res.json();
+    const match = data.files?.[0];
+    if (!match) return { driveFileId: null, review: null };
+
+    const dl = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(match.id)}?alt=media&supportsAllDrives=true`);
+    const review = await dl.json();
+    return { driveFileId: match.id, review };
+  } catch (err) {
+    console.warn('Could not load sidecar review from Drive:', err);
+    return null;
+  }
+}
+
+export async function saveReviewToDrive(videoFileId, reviewPayload, existingDriveFileId = null) {
+  if (!isSignedIn()) return null;
+  const jsonStr = JSON.stringify(reviewPayload, null, 2);
+
+  if (existingDriveFileId) {
+    const res = await driveFetch(
+      `${UPLOAD_API}/files/${encodeURIComponent(existingDriveFileId)}?uploadType=media&fields=id,modifiedTime`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: jsonStr,
+      }
+    );
+    const updated = await res.json();
+    return updated.id;
+  }
+
+  const folderId = await ensureReviewFolder();
+  const metadata = {
+    name: `review_${videoFileId}.json`,
+    mimeType: 'application/json',
+    parents: [folderId],
+    description: `DriveFrame annotations for ${reviewPayload.fileName || videoFileId}`,
+  };
+
+  const boundary = 'driveframe_mp_' + Math.random().toString(36).slice(2);
+  const body =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${jsonStr}\r\n` +
+    `--${boundary}--`;
+
+  const res = await driveFetch(`${UPLOAD_API}/files?uploadType=multipart&fields=id,modifiedTime`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  const created = await res.json();
+  return created.id;
+}
+
+/**
+ * Push open DriveFrame comments to native Google Drive file comments API
+ */
+export async function pushCommentsToNativeDrive(videoFileId, comments, fps) {
+  if (!isSignedIn()) {
+    throw new Error('Sign in with Google Drive first to push native Drive comments.');
+  }
+  const openToPush = comments.filter((c) => !c.pushedToDrive);
+  if (openToPush.length === 0) {
+    showToast('All comments are already pushed to Google Drive.', 'info');
+    return 0;
+  }
+  let count = 0;
+  for (const c of openToPush) {
+    const tc = formatTimecode(c.time, fps, 'smpte', true);
+    const rangeStr = c.endTime != null ? ` → ${formatTimecode(c.endTime, fps, 'smpte', true)}` : '';
+    const annNote = c.annotations?.length ? ` [${c.annotations.length} drawing${c.annotations.length > 1 ? 's' : ''} in DriveFrame]` : '';
+    const content = `[${tc}${rangeStr} · Frame ${c.frame}] (${(c.tag || 'note').toUpperCase()}) ${c.text}${annNote}`;
+    await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(videoFileId)}/comments?fields=id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    });
+    c.pushedToDrive = true;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Probe optional local `server.mjs --gdrive-cli` helper (fails silently on GitHub Pages)
+ */
+export async function detectLocalBridge() {
+  if (location.protocol === 'file:' || location.hostname.endsWith('github.io')) {
+    state.localBridgeAvailable = false;
+    return false;
+  }
+  try {
+    const res = await fetch('./api/health', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    state.localBridgeAvailable = Boolean(data?.gdriveBridge);
+    if (state.localBridgeAvailable) {
+      state.user = data.user || { name: 'Local Drive Bridge', email: 'Connected via gdrive CLI' };
+      emit('auth:changed', { signedIn: false, bridge: true, user: state.user });
+    }
+    return state.localBridgeAvailable;
+  } catch {
+    state.localBridgeAvailable = false;
+    return false;
+  }
+}

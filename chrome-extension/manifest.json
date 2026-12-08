@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Open with DriveFrame — 4K Video Review",
+  "version": "1.0.0",
+  "description": "Adds an instant 'Review in DriveFrame 4K' button and right-click 'Open with DriveFrame' menu directly inside Google Drive.",
+  "permissions": ["contextMenus", "storage"],
+  "host_permissions": ["https://drive.google.com/*"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    },
+    "default_title": "DriveFrame — Open Google Drive Video"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://drive.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
