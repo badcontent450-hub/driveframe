@@ -4,6 +4,7 @@
 
 export const STORAGE_KEYS = {
   clientId: 'driveframe_google_client_id',
+  shareRelayUrl: 'driveframe_share_relay_url',
   includeInstallScope: 'driveframe_include_install_scope',
   reviewerName: 'driveframe_reviewer_name',
   reviewPrefix: 'driveframe_review_v1_',
@@ -30,6 +31,7 @@ export const state = {
 
   // Google Auth state
   clientId: '',
+  shareRelayUrl: '',
   includeInstallScope: true,
   accessToken: null,
   tokenExpiresAt: 0,
@@ -72,8 +74,20 @@ export const state = {
   reviewStatus: 'needs_review',
   comments: [],
   driveReviewFileId: null,
-  syncState: 'idle', // 'idle' | 'saving' | 'synced' | 'local' | 'error'
+  reviewUpdatedAt: null,
+  shareConfig: {
+    enabled: false,
+    token: '',
+    allowPublicComments: true,
+  },
+  localDeletedIds: new Set(),
+  syncState: 'idle', // 'idle' | 'saving' | 'synced' | 'live' | 'local' | 'snapshot' | 'error'
   lastSyncedAt: null,
+  liveSyncActive: false,
+
+  // Zero-login guest share session (when recipient opens a public Share link without Google login)
+  guestMode: false,
+  guestSession: null, // { fileId, reviewId, shareToken, relayUrl, resourceKey, allowPublicComments, mode: 'relay'|'snapshot', hasLocalDrafts: false }
 
   // Comment sidebar UI state
   commentFilter: 'all',
@@ -131,6 +145,19 @@ export function saveClientId(id) {
   state.clientId = clean;
   if (clean) localStorage.setItem(STORAGE_KEYS.clientId, clean);
   else localStorage.removeItem(STORAGE_KEYS.clientId);
+}
+
+export function loadSavedRelayUrl() {
+  const cfg = (window.DRIVEFRAME_CONFIG && window.DRIVEFRAME_CONFIG.shareRelayUrl) || '';
+  const stored = localStorage.getItem(STORAGE_KEYS.shareRelayUrl) || '';
+  return (stored || cfg).trim();
+}
+
+export function saveRelayUrl(url) {
+  const clean = String(url || '').trim();
+  state.shareRelayUrl = clean;
+  if (clean) localStorage.setItem(STORAGE_KEYS.shareRelayUrl, clean);
+  else localStorage.removeItem(STORAGE_KEYS.shareRelayUrl);
 }
 
 export function loadLocalReview(assetId) {

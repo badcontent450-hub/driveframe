@@ -142,6 +142,8 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
   demoCanvas.classList.add('hidden');
   proxyFrame.classList.add('hidden');
   demoPlayer?.setVisible(false);
+  document.getElementById('composerTcBtn')?.classList.remove('hidden');
+  document.getElementById('composerTcInput')?.classList.add('hidden');
 
   updateAssetBadges(asset);
 
@@ -178,22 +180,29 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
   }
 
   // Google Drive or Local Bridge Asset
-  modeSelect?.classList.remove('hidden');
+  modeSelect?.classList.toggle('hidden', Boolean(state.guestMode));
   openDriveBtn?.classList.toggle('hidden', !asset.webViewLink);
-  const mode = preferredMode || 'direct';
+  const mode = state.guestMode ? 'proxy' : preferredMode || 'direct';
   state.playbackMode = mode;
   if (modeSelect) modeSelect.value = mode;
+
+  // Toggle editable MM:SS composer input when using cross-origin Drive preview iframe
+  document.getElementById('composerTcBtn')?.classList.toggle('hidden', mode === 'proxy');
+  document.getElementById('composerTcInput')?.classList.toggle('hidden', mode !== 'proxy');
 
   if (mode === 'proxy') {
     proxyFrame.classList.remove('hidden');
     proxyFrame.src = getDriveProxyPreviewUrl(asset);
     hideStateOverlay();
+    if (initialTime > 0) state.currentTime = initialTime;
     setTool('cursor');
     syncOverlayGeometry();
     updateTimecodeUi();
     renderTimelineMarkers();
-    setStreamPill('Drive Proxy Embed', '');
-    showToast('Proxy mode active — select any drawing tool to annotate over the player.', 'info', 3800);
+    setStreamPill(state.guestMode ? 'Public Stream · No Login' : 'Drive Proxy Embed', state.guestMode ? 'fhd' : '');
+    if (!state.guestMode) {
+      showToast('Proxy mode active — select any drawing tool to annotate over the player.', 'info', 3800);
+    }
     return;
   }
 
@@ -643,6 +652,17 @@ export function updateTimecodeUi() {
       state.composerEndTime != null && state.composerEndTime > displayT
         ? `${base} → ${formatTimecode(state.composerEndTime, state.fps, 'smpte', true)}`
         : base;
+  }
+
+  const tcInp = document.getElementById('composerTcInput');
+  if (tcInp && state.playbackMode === 'proxy' && document.activeElement !== tcInp) {
+    const displayT = state.composerLockedTime != null ? state.composerLockedTime : state.currentTime;
+    const safe = Math.max(0, Math.round(displayT));
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor(safe / 60) % 60;
+    const s = safe % 60;
+    const p2 = (n) => String(n).padStart(2, '0');
+    tcInp.value = h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
   }
 }
 

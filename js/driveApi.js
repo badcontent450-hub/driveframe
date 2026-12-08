@@ -390,9 +390,21 @@ async function ensureReviewFolder() {
   return cachedReviewFolderId;
 }
 
-export async function loadReviewFromDrive(videoFileId) {
+export async function loadReviewFromDrive(videoFileId, preferredReviewFileId = null) {
   if (!isSignedIn()) return null;
   try {
+    if (preferredReviewFileId) {
+      try {
+        const dl = await driveFetch(
+          `${DRIVE_API}/files/${encodeURIComponent(preferredReviewFileId)}?alt=media&supportsAllDrives=true`
+        );
+        const review = await dl.json();
+        return { driveFileId: preferredReviewFileId, review };
+      } catch {
+        // Fall back to search by filename
+      }
+    }
+
     const fileName = `review_${videoFileId}.json`;
     const q = `name = '${escapeQueryStr(fileName)}' and trashed = false`;
     const params = new URLSearchParams({
@@ -409,10 +421,67 @@ export async function loadReviewFromDrive(videoFileId) {
 
     const dl = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(match.id)}?alt=media&supportsAllDrives=true`);
     const review = await dl.json();
-    return { driveFileId: match.id, review };
+    return { driveFileId: match.id, review, modifiedTime: match.modifiedTime || null };
   } catch (err) {
     console.warn('Could not load sidecar review from Drive:', err);
     return null;
+  }
+}
+
+export async function getDriveFileModifiedTime(fileId) {
+  if (!isSignedIn() || !fileId) return null;
+  try {
+    const res = await driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=modifiedTime&supportsAllDrives=true`
+    );
+    const data = await res.json();
+    return data.modifiedTime || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getFilePublicStatus(fileId) {
+  if (!isSignedIn() || !fileId) return false;
+  try {
+    const res = await driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?fields=permissions(id,type,role)&supportsAllDrives=true`
+    );
+    const data = await res.json();
+    return (data.permissions || []).some((p) => p.type === 'anyone');
+  } catch {
+    return false;
+  }
+}
+
+export async function ensurePublicReadPermission(fileId) {
+  if (!isSignedIn() || !fileId) return false;
+  const already = await getFilePublicStatus(fileId);
+  if (already) return true;
+  await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+  });
+  return true;
+}
+
+export async function revokePublicReadPermission(fileId) {
+  if (!isSignedIn() || !fileId) return;
+  try {
+    const res = await driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?fields=permissions(id,type)&supportsAllDrives=true`
+    );
+    const data = await res.json();
+    const pub = (data.permissions || []).find((p) => p.type === 'anyone');
+    if (pub?.id) {
+      await driveFetch(
+        `${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(pub.id)}?supportsAllDrives=true`,
+        { method: 'DELETE' }
+      );
+    }
+  } catch (err) {
+    console.warn('Could not revoke public permission:', err);
   }
 }
 

@@ -151,3 +151,37 @@ export function getInitials(name) {
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return clean.slice(0, 2).toUpperCase();
 }
+
+/**
+ * Parse user-typed time strings (`90`, `1:24`, `01:24.5`, `01:02:15`, `00:08:06:12`)
+ * into seconds. Returns null if unparseable.
+ */
+export function parseTimecodeInput(raw, fps = 24) {
+  if (raw == null) return null;
+  const s = String(raw).trim().replace(/;/g, ':');
+  if (!s) return null;
+  if (/^\d+(\.\d+)?s?$/i.test(s)) {
+    return Math.max(0, parseFloat(s));
+  }
+  const parts = s.split(':').map((p) => p.trim());
+  if (parts.some((p) => p === '' || Number.isNaN(Number(p)))) return null;
+  const nums = parts.map(Number);
+  if (nums.length === 2) {
+    // MM:SS
+    return Math.max(0, nums[0] * 60 + nums[1]);
+  }
+  if (nums.length === 3) {
+    // Heuristic: if last segment < fps and formatted 2-digit and user typed MM:SS:FF?
+    // Treat as MM:SS:FF when first part < 24 and 3rd part < ceil(fps) if 3rd matches frames?
+    // Standard video viewers type HH:MM:SS (e.g. 1:05:20), while DriveFrame displays MM:SS:FF.
+    // Interpret HH:MM:SS when string has no leading 00 or nums[0] > 0; wait: standard MM:SS:FF when duration < 1h handled by caller.
+    return Math.max(0, nums[0] * 3600 + nums[1] * 60 + nums[2]);
+  }
+  if (nums.length === 4) {
+    // HH:MM:SS:FF
+    const nominal = Math.max(1, fps || 24);
+    return Math.max(0, nums[0] * 3600 + nums[1] * 60 + nums[2] + nums[3] / nominal);
+  }
+  return null;
+}
+

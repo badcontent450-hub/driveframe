@@ -215,8 +215,12 @@
             <span id="syncStatusText">Local Saved</span>
           </button>
 
-          <button id="shareLinkBtn" class="btn btn-secondary btn-sm" title="Copy direct review link at current frame">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          <button id="guestSignInBtn" class="btn btn-ghost btn-sm hidden" title="Optional: sign in with Google for raw 4K direct byte-range stream">
+            <span>Sign in (4K)</span>
+          </button>
+
+          <button id="shareLinkBtn" class="btn btn-primary btn-sm" title="Share unique public review link with all comments & drawings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span class="hide-sm">Share</span>
           </button>
 
@@ -566,6 +570,11 @@
             </div>
           </div>
 
+          <div id="guestModeBanner" class="guest-banner live hidden">
+            <span id="guestBannerText">Live public review · No login needed.</span>
+            <button type="button" id="guestCopyReplyBtn" class="btn btn-amber btn-sm hidden" style="height:22px;padding:0 8px;font-size:10.5px;flex-shrink:0;">Copy Reply Link</button>
+          </div>
+
           <div id="commentsList" class="comments-list"></div>
 
           <form id="commentComposerForm" class="comment-composer">
@@ -574,6 +583,7 @@
                 <button type="button" id="composerTcBtn" class="tc-pill" title="Click to toggle timestamp lock to paused frame">
                   <span id="composerTcLabel">00:00:00:00</span>
                 </button>
+                <input type="text" id="composerTcInput" class="tc-input hidden" value="00:00" placeholder="MM:SS" title="Type or scrub timeline to set timestamp (e.g. 01:24 or 10:24)" aria-label="Comment timestamp" />
                 <button type="button" id="composerRangeBtn" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;font-size:10.5px;" title="Attach an In→Out range duration to this comment">
                   + Range
                 </button>
@@ -602,7 +612,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   <span>Annotate</span>
                 </button>
-                <input id="reviewerNameInput" class="input" type="text" placeholder="Your name" style="width:94px;height:25px;font-size:11px;padding:0 7px;" title="Reviewer display name" />
+                <input id="reviewerNameInput" class="input" type="text" placeholder="Your name" style="width:112px;height:25px;font-size:11px;padding:0 7px;" title="Reviewer display name" />
               </div>
               <button type="submit" id="composerSubmitBtn" class="btn btn-primary btn-sm">
                 <span>Post</span>
@@ -756,6 +766,111 @@
         <div class="modal-footer">
           <button id="copyShareSetupLinkBtn" class="btn btn-secondary btn-sm" style="margin-right:auto;" title="Copy link containing your Client ID so other browsers auto-configure">Copy Configured App Link</button>
           <button id="setupModalDoneBtn" class="btn btn-secondary">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         MODAL: PUBLIC SHARE REVIEW LINK & LIVE COMMENT RELAY
+         ================================================================ -->
+    <div id="shareModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="shareModalTitle">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-hover)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>Share Public Review Link</span>
+          </h2>
+          <button id="closeShareModalBtn" class="btn-icon btn-icon-sm" aria-label="Close">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div id="shareModeBanner" class="notice-box">
+            Preparing your unique public review link with all comments &amp; drawings…
+          </div>
+
+          <div id="shareDemoNotice" class="hidden"></div>
+
+          <!-- Generated Link Field -->
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+              <label class="field-label" for="shareGeneratedUrl" style="margin:0;">Unique Public Review Link</label>
+              <span id="shareSummaryCounts" class="mono" style="font-size:10.5px;color:var(--text-tertiary);">0 comments included</span>
+            </div>
+            <div style="display:flex;gap:7px;">
+              <input id="shareGeneratedUrl" class="input mono" type="text" readonly style="flex:1;height:36px;font-size:11px;color:#dbe4f0;" />
+              <button type="button" id="copyShareUrlBtn" class="btn btn-primary" style="height:36px;min-width:96px;">Copy Link</button>
+              <button type="button" id="openSharePreviewBtn" class="btn btn-secondary" style="height:36px;" title="Open shared link in a new tab">Open</button>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-secondary);margin-top:8px;cursor:pointer;">
+              <input id="shareIncludeTimeChk" type="checkbox" />
+              <span>Start at current timestamp (<code id="shareCurrentTcLabel" class="mono">00:00:00</code>)</span>
+            </label>
+          </div>
+
+          <!-- Owner Access Controls -->
+          <div id="shareOwnerControls" class="step-box">
+            <div class="share-toggle-row">
+              <div>
+                <div class="share-toggle-title">Anyone with the link can view video &amp; comments</div>
+                <div class="share-toggle-sub">Automatically grants read-only Google Drive link sharing (no login required to watch).</div>
+              </div>
+              <label class="switch">
+                <input id="sharePublicVideoChk" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+            <div class="dropdown-sep"></div>
+            <div class="share-toggle-row">
+              <div>
+                <div class="share-toggle-title">Allow public commenting without login</div>
+                <div class="share-toggle-sub">Recipients can add timestamped comments, replies &amp; drawings using just their name.</div>
+              </div>
+              <label class="switch">
+                <input id="shareAllowCommentsChk" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+            <div class="dropdown-sep"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <span style="font-size:11px;color:var(--text-tertiary);">Need to revoke access for an old link? Rotate this video’s unique token.</span>
+              <button type="button" id="shareRegenTokenBtn" class="btn btn-secondary btn-sm">Regenerate Link</button>
+            </div>
+          </div>
+
+          <!-- Google Apps Script Zero-API Live Relay Section -->
+          <div id="shareRelaySection">
+            <details id="shareRelayDetails" class="relay-accordion">
+              <summary class="relay-summary">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span style="font-weight:600;font-size:12.5px;color:var(--text-primary);">Real-Time No-Login Comment Sync (Google Drive Apps Script)</span>
+                </div>
+                <span id="shareRelayBadge" class="spec-pill uhd">Optional · 60s setup</span>
+              </summary>
+              <div class="relay-body">
+                <p style="font-size:11.5px;color:var(--text-secondary);line-height:1.5;">
+                  Google blocks anonymous writes directly to Drive REST API. Deploying this tiny, free <strong>Google Apps Script</strong> inside <em>your own</em> Google Drive account lets anyone post comments &amp; drawings straight into <code class="mono">DriveFrame_Reviews/</code> with <strong>zero external APIs, zero third-party databases, and 4-second live sync</strong>.
+                </p>
+                <ol style="font-size:11.5px;color:var(--text-secondary);padding-left:18px;display:flex;flex-direction:column;gap:4px;line-height:1.5;">
+                  <li>
+                    Click <button type="button" id="copyAppsScriptBtn" class="btn btn-secondary btn-sm" style="height:22px;padding:0 8px;font-size:11px;vertical-align:middle;">Copy Script Code</button>
+                    then open <a href="https://script.google.com/home/start" target="_blank" rel="noopener">script.google.com</a> → <strong>New project</strong>.
+                  </li>
+                  <li>Replace everything in <code class="mono">Code.gs</code>, paste, and press <kbd class="kbd">Ctrl+S</kbd>.</li>
+                  <li>Click <strong>Deploy → New deployment → Web app</strong> → set <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong> → <strong>Deploy</strong> &amp; approve.</li>
+                  <li>Paste the deployed Web App URL ending in <code class="mono">/exec</code> below (one time — works for every video!):</li>
+                </ol>
+                <div style="display:flex;gap:7px;">
+                  <input id="shareRelayUrlInput" class="input mono" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" style="flex:1;height:33px;font-size:11px;" />
+                  <button type="button" id="saveRelayUrlBtn" class="btn btn-primary btn-sm" style="height:33px;padding:0 12px;">Test &amp; Save</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span style="font-size:11px;color:var(--text-tertiary);margin-right:auto;">All notes stay stored in your own Google Drive (<code class="mono">DriveFrame_Reviews/</code>).</span>
+          <button id="shareModalDoneBtn" class="btn btn-secondary">Done</button>
         </div>
       </div>
     </div>

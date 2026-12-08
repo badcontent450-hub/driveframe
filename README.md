@@ -81,3 +81,17 @@ node server.mjs --port 4173
 # Or with signed-in `gdrive` CLI bridge:
 node server.mjs --port 4173 --gdrive-cli
 ```
+
+---
+
+## Public Share Links & No-Login Real-Time Commenting
+
+Click **Share** on any Google Drive video to generate a unique public review link (`?fileId=…&rid=…&st=…&share=1`) that automatically sets Drive link sharing and includes **all existing comments, replies, and vector drawings**:
+
+- **Instant Snapshot Mode (Zero Extra Setup):** Works right away — all existing comments & drawings are deflate-compressed inside `#snap=…` so anyone with the link watches the video and views every comment without logging in (and can click **Copy Reply Link** after adding notes).
+- **Live No-Login Real-Time Mode (60-second Google Apps Script — Free, Zero External APIs):**
+  1. In the **Share** dialog, click **Copy Script Code** (from [`google-apps-script/DriveFrameShareRelay.gs`](./google-apps-script/DriveFrameShareRelay.gs)).
+  2. Open [script.google.com](https://script.google.com/home/start) → **New project** → paste into `Code.gs` → Save.
+  3. Click **Deploy → New deployment → Web app** → **Execute as: Me** → **Who has access: Anyone** → Deploy & authorize.
+  4. Paste the `/exec` URL into DriveFrame’s **Share** dialog → **Test & Save** *(one time — works for all videos)*.
+  5. Anyone opening a shared link can now view the video, read all existing feedback, and post new comments, replies & drawings **without logging in** — auto-syncing directly into `DriveFrame_Reviews/review_<fileId>.json` every 4 seconds for everyone (including you).

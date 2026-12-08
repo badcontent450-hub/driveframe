@@ -14,6 +14,7 @@ import { captureAnnotatedFrameDataUrl } from './annotations.js';
 import { getDemoPlayer } from './player.js';
 import { buildReviewPayload, applyReviewData, scheduleReviewSave } from './comments.js';
 import { pushCommentsToNativeDrive } from './driveApi.js';
+import { openShareModal } from './shareSync.js';
 
 function triggerDownload(filename, content, mimeType = 'text/plain;charset=utf-8') {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
@@ -240,26 +241,7 @@ export function initExporter() {
     }
   });
 
-  document.getElementById('shareLinkBtn')?.addEventListener('click', async () => {
-    const u = new URL(location.href);
-    u.search = '';
-    if (state.asset?.source === 'drive' || state.asset?.source === 'bridge') {
-      u.searchParams.set('fileId', state.asset.id);
-      if (state.asset.resourceKey) u.searchParams.set('rk', state.asset.resourceKey);
-    } else if (state.asset?.source === 'demo') {
-      u.searchParams.set('demo', state.asset.id);
-    }
-    if (state.currentTime > 0.1) {
-      u.searchParams.set('t', state.currentTime.toFixed(2));
-    }
-    if (state.clientId && !window.DRIVEFRAME_CONFIG?.googleClientId) {
-      u.searchParams.set('client_id', state.clientId);
-    }
-    try {
-      await navigator.clipboard.writeText(u.toString());
-      showToast(`Copied review link at ${formatTimecode(state.currentTime, state.fps, 'smpte', true)}`, 'success');
-    } catch {
-      prompt('Copy review link:', u.toString());
-    }
+  document.getElementById('shareLinkBtn')?.addEventListener('click', () => {
+    openShareModal();
   });
 }

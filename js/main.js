@@ -1,14 +1,23 @@
 /**
- * DriveFrame Entry Point — Routing (?state=, ?fileId=, ?demo=, ?client_id=),
- * Drag & Drop Local Video Support, and Pro NLE Keyboard Shortcuts.
+ * DriveFrame Entry Point — Routing (?state=, ?fileId=, ?share=1, ?st=, ?rid=, ?ry=, #snap=, ?demo=),
+ * Zero-Login Guest Public Review Mode, Drag & Drop Local Files & Pro NLE Keyboard Shortcuts.
  */
 
-import { state, on, loadSavedClientId, saveClientId, STORAGE_KEYS, showToast } from './state.js';
+import {
+  state,
+  on,
+  loadSavedClientId,
+  saveClientId,
+  loadSavedRelayUrl,
+  STORAGE_KEYS,
+  showToast,
+} from './state.js';
 import {
   detectLocalBridge,
   getDriveFileMetadata,
   isSignedIn,
   restoreSessionToken,
+  signInGoogle,
 } from './driveApi.js';
 import { initStreamEngine, syncTokenToServiceWorker } from './streamEngine.js';
 import {
@@ -33,7 +42,13 @@ import {
   setZoom,
   updateTimecodeUi,
 } from './player.js';
-import { initComments, loadReviewForAsset, jumpRelativeComment } from './comments.js';
+import {
+  initComments,
+  loadReviewForAsset,
+  jumpRelativeComment,
+  renderCommentsList,
+  saveReviewNow,
+} from './comments.js';
 import {
   initLibrary,
   refreshLibrary,
@@ -42,6 +57,15 @@ import {
 } from './library.js';
 import { initExporter } from './exporter.js';
 import { initSetupModal, openSetupModal } from './setupModal.js';
+import {
+  initShareModal,
+  stopLiveSync,
+  buildRelayUrlFromDeployId,
+  extractSnapshotFromHash,
+  decodeReviewSnapshot,
+  fetchPublicReviewViaRelay,
+  mergeReviewComments,
+} from './shareSync.js';
 import { DEMO_ASSETS } from './demoData.js';
 
 function switchView(viewName) {
@@ -53,18 +77,143 @@ function switchView(viewName) {
   }
 }
 
-async function openAsset(asset, initialTime = 0) {
+function updateGuestChromeUi() {
+  const isGuest = Boolean(state.guestMode);
+  document.getElementById('guestSignInBtn')?.classList.toggle('hidden', !isGuest);
+  document.getElementById('reviewSetupBtn')?.classList.toggle('hidden', isGuest);
+  document.getElementById('expPushDriveCommentsBtn')?.classList.toggle('hidden', isGuest);
+}
+
+async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
+  state.guestMode = false;
+  state.guestSession = null;
   state.asset = asset;
+  updateGuestChromeUi();
   switchView('review');
   await Promise.all([
     loadAssetIntoPlayer(asset, null, initialTime),
-    loadReviewForAsset(asset),
+    loadReviewForAsset(asset, reviewOpts),
   ]);
 }
 
-async function openDriveFileById(fileId, resourceKey = null, initialTime = 0) {
+/**
+ * Open a shared public review link WITHOUT requiring Google sign-in or an account.
+ * Loads video via Google Drive's public preview stream, and loads ALL existing comments,
+ * replies, tags & vector drawings from the Google Apps Script Live Relay (or embedded
+ * compressed #snap= snapshot fallback).
+ */
+async function openGuestSharedReview(launch) {
+  const { fileId, reviewId, shareToken, relayDeployId, resourceKey, initialTime, snapshotRaw } = launch;
+
+  const relayUrl =
+    window.DRIVEFRAME_TEST_RELAY ||
+    (relayDeployId ? buildRelayUrlFromDeployId(relayDeployId) : '') ||
+    state.shareRelayUrl ||
+    '';
+
+  let snapshotReview = null;
+  if (snapshotRaw) {
+    snapshotReview = await decodeReviewSnapshot(snapshotRaw);
+  }
+
+  let liveReview = null;
+  let resolvedReviewId = reviewId || '';
+  let relayError = null;
+  const canUseRelay = Boolean(relayUrl && shareToken);
+
+  if (canUseRelay) {
+    try {
+      const resp = await fetchPublicReviewViaRelay({
+        relayUrl,
+        fileId,
+        reviewId: resolvedReviewId,
+        shareToken,
+      });
+      if (resp?.review) {
+        liveReview = resp.review;
+        if (resp.reviewId) resolvedReviewId = resp.reviewId;
+      }
+    } catch (err) {
+      relayError = err?.message || 'Could not reach live comment relay';
+      console.warn('[GuestRelay]', err);
+    }
+  }
+
+  const loadedReview = liveReview || snapshotReview;
+  const mode = liveReview ? 'relay' : 'snapshot';
+
+  const asset = {
+    id: fileId,
+    name: loadedReview?.fileName || 'Shared Video Review',
+    source: 'drive',
+    mimeType: loadedReview?.mimeType || 'video/mp4',
+    size: Number(loadedReview?.size) || 0,
+    width: Number(loadedReview?.width) || 0,
+    height: Number(loadedReview?.height) || 0,
+    durationMs: loadedReview?.duration ? Math.round(Number(loadedReview.duration) * 1000) : 0,
+    fps: Number(loadedReview?.fps) || 24,
+    resourceKey: resourceKey || null,
+    webViewLink: `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`,
+  };
+
+  state.guestMode = true;
+  state.guestSession = {
+    fileId,
+    reviewId: resolvedReviewId,
+    shareToken: shareToken || '',
+    relayUrl: liveReview ? relayUrl : '',
+    resourceKey: resourceKey || null,
+    allowPublicComments: loadedReview ? loadedReview.allowPublicComments !== false : true,
+    mode,
+    hasLocalDrafts: false,
+  };
+  state.asset = asset;
+  updateGuestChromeUi();
+  switchView('review');
+
+  await Promise.all([
+    loadAssetIntoPlayer(asset, 'proxy', initialTime),
+    loadReviewForAsset(asset, {
+      preferredReviewId: resolvedReviewId,
+      preloadedGuestReview: loadedReview,
+    }),
+  ]);
+
+  if (relayError && snapshotReview) {
+    showToast(`Live sync unavailable (${relayError}) — showing embedded snapshot.`, 'warn', 4500);
+  } else if (relayError && !snapshotReview) {
+    showToast(relayError, 'warn', 5200);
+  } else if (!loadedReview && !canUseRelay) {
+    showToast(
+      'Viewing public video. Ask the owner to re-copy the link via the Share button to include comments.',
+      'info',
+      4800
+    );
+  }
+}
+
+async function openDriveFileById(
+  fileId,
+  resourceKey = null,
+  initialTime = 0,
+  { reviewId = null, shareToken = null, relayDeployId = null, isShareLink = false, snapshotRaw = null } = {}
+) {
+  // Zero-login guest path when recipient opens a shared link without signing in!
   if (!isSignedIn() && !state.localBridgeAvailable) {
-    state.pendingDriveOpen = { fileId, resourceKey, initialTime };
+    if (isShareLink || shareToken || reviewId || snapshotRaw) {
+      await openGuestSharedReview({
+        fileId,
+        reviewId,
+        shareToken,
+        relayDeployId,
+        resourceKey,
+        initialTime,
+        snapshotRaw,
+      });
+      return;
+    }
+
+    state.pendingDriveOpen = { fileId, resourceKey, initialTime, reviewId, shareToken, relayDeployId, snapshotRaw };
     switchView('library');
     refreshLibrary();
     openSetupModal('connect');
@@ -76,14 +225,44 @@ async function openDriveFileById(fileId, resourceKey = null, initialTime = 0) {
     showToast('Loading file metadata from Google Drive…', 'info', 1800);
     const asset = await getDriveFileMetadata(fileId, resourceKey);
     state.pendingDriveOpen = null;
-    await openAsset(asset, initialTime);
+    await openAsset(asset, initialTime, { preferredReviewId: reviewId });
+
+    // If an owner opens a guest's snapshot reply link (#snap=...), merge any new guest comments directly into Drive!
+    if (snapshotRaw) {
+      const snap = await decodeReviewSnapshot(snapshotRaw);
+      if (snap?.fileId === fileId && Array.isArray(snap.comments) && snap.comments.length) {
+        const { merged, newFromOthers } = mergeReviewComments(state.comments, snap.comments, new Set(), false);
+        if (newFromOthers.length > 0) {
+          state.comments = merged;
+          renderCommentsList();
+          await saveReviewNow(false);
+          showToast(
+            `Merged ${newFromOthers.length} new comment${newFromOthers.length === 1 ? '' : 's'} from shared reply link into Google Drive!`,
+            'success',
+            4500
+          );
+        }
+      }
+    }
   } catch (err) {
+    // If signed-in user lacks direct Drive API access but has a public share link, gracefully open guest view
+    if (isShareLink || shareToken || snapshotRaw) {
+      await openGuestSharedReview({
+        fileId,
+        reviewId,
+        shareToken,
+        relayDeployId,
+        resourceKey,
+        initialTime,
+        snapshotRaw,
+      });
+      return;
+    }
     showToast(`Could not open Drive file: ${err.message}`, 'error', 5200);
   }
 }
 
 function openLocalVideoFile(file) {
-  // Deterministic local ID so re-opening the same filename+size restores your annotations!
   const localId = `local_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}_${file.size}`;
   const asset = {
     id: localId,
@@ -101,11 +280,11 @@ function openLocalVideoFile(file) {
 }
 
 /**
- * Parse incoming URL parameters including Google Drive's official UI Integration `state` JSON:
- *   ?state={"ids":["FILE_ID"],"action":"open","resourceKeys":{"FILE_ID":"KEY"},"userId":"..."}
- * as well as direct links:
- *   ?fileId=FILE_ID&t=12.5&rk=KEY&client_id=...
- *   ?demo=demo_nordic_cut_4k&t=1.5
+ * Parse incoming URL parameters including:
+ *   - Google Drive UI Integration: ?state={"ids":["FILE_ID"],"action":"open","resourceKeys":{...}}
+ *   - Public Share Link:           ?fileId=FILE_ID&rid=REV_ID&st=TOKEN&ry=DEPLOY_ID&share=1&t=12.5#snap=...
+ *   - Direct Link:                 ?fileId=FILE_ID&t=12.5&rk=KEY
+ *   - Demo Showcase:               ?demo=demo_nordic_cut_4k&t=1.5
  */
 function parseLaunchParams() {
   const params = new URLSearchParams(location.search);
@@ -113,10 +292,10 @@ function parseLaunchParams() {
   const incomingCid = params.get('client_id');
   if (incomingCid && incomingCid.includes('.apps.googleusercontent.com')) {
     saveClientId(incomingCid);
-    // Clean client_id out of address bar noise? Keep cleanly stored
   }
 
   const initialTime = Math.max(0, parseFloat(params.get('t') || '0') || 0);
+  const snapshotRaw = extractSnapshotFromHash(location.hash);
 
   // 1. Official Google Drive "Open with" ?state= parameter
   const stateParam = params.get('state');
@@ -146,12 +325,28 @@ function parseLaunchParams() {
     }
   }
 
-  // 2. Direct ?fileId= or ?id= share link
+  // 2. Direct ?fileId= or ?id= (supports zero-login public share links!)
   const fileId = params.get('fileId') || params.get('id');
   if (fileId) {
     const rk = params.get('rk') || params.get('resourcekey') || null;
     if (rk) state.resourceKeys[fileId] = rk;
-    return { type: 'drive', fileId, resourceKey: rk, initialTime };
+    const reviewId = params.get('rid') || params.get('reviewId') || null;
+    const shareToken = params.get('st') || null;
+    const relayDeployId = params.get('ry') || null;
+    const isShareLink =
+      params.get('share') === '1' || Boolean(shareToken || reviewId || snapshotRaw || relayDeployId);
+
+    return {
+      type: 'drive',
+      fileId,
+      resourceKey: rk,
+      initialTime,
+      reviewId,
+      shareToken,
+      relayDeployId,
+      isShareLink,
+      snapshotRaw,
+    };
   }
 
   // 3. Demo link ?demo=
@@ -208,6 +403,7 @@ function initGlobalShortcuts() {
 
     if (e.key === 'Escape') {
       document.getElementById('setupModal')?.classList.add('hidden');
+      document.getElementById('shareModal')?.classList.add('hidden');
       document.getElementById('shortcutsModal')?.classList.add('hidden');
       document.getElementById('exportDropdown')?.classList.add('hidden');
       if (state.view === 'review' && !isTyping && state.tool !== 'cursor') {
@@ -218,7 +414,6 @@ function initGlobalShortcuts() {
 
     if (state.view !== 'review' || isTyping) return;
 
-    // Undo / Redo drawing
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) redoStroke();
@@ -320,16 +515,11 @@ function toggleSidebar() {
 
 async function bootstrap() {
   state.clientId = loadSavedClientId();
+  state.shareRelayUrl = loadSavedRelayUrl();
   const savedScopePref = localStorage.getItem(STORAGE_KEYS.includeInstallScope);
   if (savedScopePref !== null) state.includeInstallScope = savedScopePref === '1';
 
   const launch = parseLaunchParams();
-
-  // Fix sidebar tooltip keybinding label for clarity
-  const tb = document.getElementById('toggleSidebarBtn');
-  if (tb) tb.title = 'Toggle Feedback Panel (\\)';
-  const eb = document.getElementById('toolEllipse');
-  if (eb) eb.title = 'Circle / Ellipse — Hold Shift for circle (G)';
 
   initPlayer();
   initAnnotations({
@@ -345,6 +535,7 @@ async function bootstrap() {
   initComments();
   initExporter();
   initSetupModal();
+  initShareModal();
   initLibrary({
     onOpenAsset: (asset, initialTime) => openAsset(asset, initialTime),
     onOpenDriveFileId: (id) => openDriveFileById(id),
@@ -355,9 +546,33 @@ async function bootstrap() {
 
   document.getElementById('backToLibraryBtn')?.addEventListener('click', () => {
     stopPlayback();
+    stopLiveSync();
+    state.guestMode = false;
+    state.guestSession = null;
     state.asset = null;
+    updateGuestChromeUi();
     switchView('library');
     refreshLibrary();
+  });
+
+  document.getElementById('guestSignInBtn')?.addEventListener('click', async () => {
+    if (!state.clientId) {
+      openSetupModal('connect');
+      return;
+    }
+    const curFile = state.asset?.id;
+    const curRk = state.asset?.resourceKey || null;
+    const curRid = state.guestSession?.reviewId || null;
+    const curT = state.currentTime || 0;
+    try {
+      await signInGoogle({ prompt: '' });
+      await syncTokenToServiceWorker();
+      if (curFile) {
+        await openDriveFileById(curFile, curRk, curT, { reviewId: curRid });
+      }
+    } catch (err) {
+      showToast(err.message || 'Sign-in cancelled — you can continue reviewing as Guest.', 'info', 3500);
+    }
   });
 
   document.getElementById('toggleSidebarBtn')?.addEventListener('click', toggleSidebar);
@@ -366,7 +581,7 @@ async function bootstrap() {
   on('auth:changed', async () => {
     await syncTokenToServiceWorker();
     updateAccountCard();
-    if (!isSignedIn() && !state.localBridgeAvailable) {
+    if (!isSignedIn() && !state.localBridgeAvailable && !state.guestMode) {
       document.getElementById('sharedDrivesSection')?.classList.add('hidden');
       refreshLibrary();
     }
@@ -375,14 +590,17 @@ async function bootstrap() {
   on('drive:connected', async () => {
     await loadSharedDrivesSidebar();
     if (state.pendingDriveOpen) {
-      const { fileId, resourceKey, initialTime } = state.pendingDriveOpen;
-      await openDriveFileById(fileId, resourceKey, initialTime);
+      const p = state.pendingDriveOpen;
+      await openDriveFileById(p.fileId, p.resourceKey, p.initialTime, p);
+    } else if (state.guestMode && state.asset?.id) {
+      await openDriveFileById(state.asset.id, state.asset.resourceKey, state.currentTime, {
+        reviewId: state.guestSession?.reviewId || null,
+      });
     } else if (state.view === 'library') {
       await refreshLibrary();
     }
   });
 
-  // Start Service Worker & check optional local bridge + restore session token in parallel
   await Promise.all([
     initStreamEngine(),
     detectLocalBridge(),
@@ -394,9 +612,8 @@ async function bootstrap() {
     await loadSharedDrivesSidebar();
   }
 
-  // Handle incoming launch URL (?state=, ?fileId=, ?demo=)
   if (launch?.type === 'drive') {
-    await openDriveFileById(launch.fileId, launch.resourceKey, launch.initialTime);
+    await openDriveFileById(launch.fileId, launch.resourceKey, launch.initialTime, launch);
   } else if (launch?.type === 'demo') {
     await openAsset(launch.asset, launch.initialTime);
   } else {
