@@ -3,7 +3,7 @@
  * Google Apps Script Zero-Login Relay Client & Real-Time Live Polling.
  */
 
-import { state, emit, saveRelayUrl, showToast } from './state.js';
+import { state, emit, saveRelayUrl, saveApiKey, showToast } from './state.js';
 import {
   isSignedIn,
   ensurePublicReadPermission,
@@ -11,6 +11,7 @@ import {
   getDriveFileModifiedTime,
   loadReviewFromDrive,
 } from './driveApi.js';
+import { syncTokenToServiceWorker } from './streamEngine.js';
 import { getCanonicalAppUrl } from './setupModal.js';
 import { formatTimecode } from './timecode.js';
 
@@ -84,6 +85,21 @@ export function getActiveRelayUrl() {
   return state.shareRelayUrl || '';
 }
 
+/**
+ * Basic format validation for a Google Cloud Browser API Key (`AIza...`).
+ * Intended strictly for read-only, HTTP-referrer-restricted Drive API keys.
+ */
+export function isValidGoogleApiKey(input) {
+  return /^AIza[0-9A-Za-z_-]{25,60}$/.test(String(input || '').trim());
+}
+
+export function getActiveApiKey() {
+  const candidate =
+    state.guestSession?.apiKey || state.apiKey || window.DRIVEFRAME_CONFIG?.googleApiKey || '';
+  const clean = String(candidate).trim();
+  return isValidGoogleApiKey(clean) ? clean : '';
+}
+
 /* ==========================================================================
    DEFLATE-RAW URL SNAPSHOT ENCODER / DECODER (ZERO-SETUP FALLBACK)
    ========================================================================== */
@@ -138,6 +154,7 @@ export function stripPrivateFieldsForSnapshot(payload) {
     status: payload.status || 'needs_review',
     updatedAt: payload.updatedAt || new Date().toISOString(),
     allowPublicComments: payload.share?.allowPublicComments !== false,
+    companions: Array.isArray(payload.companions) ? payload.companions.slice(0, 6) : [],
     comments: (payload.comments || []).map((c) => ({
       id: c.id,
       time: c.time,
@@ -484,6 +501,12 @@ export async function buildShareUrl({ includeTimestamp = false, forceSnapshot = 
     u.searchParams.set('ry', deployId);
   }
 
+  const activeKey = getActiveApiKey();
+  const configKey = (window.DRIVEFRAME_CONFIG?.googleApiKey || '').trim();
+  if (activeKey && activeKey !== configKey) {
+    u.searchParams.set('ak', activeKey);
+  }
+
   if (includeTimestamp && state.currentTime > 0.1) {
     u.searchParams.set('t', state.currentTime.toFixed(2));
   }
@@ -517,6 +540,14 @@ async function loadAppsScriptSource() {
   return '';
 }
 
+async function ensureCompanionsPublicRead() {
+  for (const c of state.companionRenditions || []) {
+    if (c?.id && c.id !== state.asset?.id) {
+      await ensurePublicReadPermission(c.id).catch(() => {});
+    }
+  }
+}
+
 export async function openShareModal() {
   const modal = document.getElementById('shareModal');
   if (!modal || !state.asset) return;
@@ -528,6 +559,7 @@ export async function openShareModal() {
 
   document.getElementById('shareOwnerControls')?.classList.toggle('hidden', !isDriveOwner);
   document.getElementById('shareRelaySection')?.classList.toggle('hidden', isGuest || state.asset.source === 'demo');
+  document.getElementById('shareApiKeySection')?.classList.toggle('hidden', isGuest || state.asset.source === 'demo' || state.asset.source === 'local');
   document.getElementById('shareDemoNotice')?.classList.toggle('hidden', state.asset.source !== 'demo' && state.asset.source !== 'local');
 
   const includeTimeChk = document.getElementById('shareIncludeTimeChk');
@@ -537,6 +569,14 @@ export async function openShareModal() {
 
   const relayInp = document.getElementById('shareRelayUrlInput');
   if (relayInp) relayInp.value = state.shareRelayUrl || '';
+
+  const keyInp = document.getElementById('shareApiKeyInput');
+  if (keyInp) keyInp.value = state.apiKey || '';
+  const refEl = document.getElementById('shareApiKeyReferrer');
+  if (refEl) {
+    refEl.textContent =
+      location.protocol === 'https:' ? `${location.origin}/*` : 'https://badcontent450-hub.github.io/*';
+  }
 
   const allowChk = document.getElementById('shareAllowCommentsChk');
   const pubChk = document.getElementById('sharePublicVideoChk');
@@ -558,7 +598,7 @@ export async function openShareModal() {
       ]);
       if (pubChk) pubChk.checked = videoIsPub;
 
-      // Ensure video + review JSON are readable by anyone if already public or on auto-enable
+      // Ensure video + linked 1080p companions + review JSON are readable by anyone
       if (!videoIsPub) {
         setShareStatusLine('Setting Google Drive link sharing (Anyone with link can view)…', 'saving');
         try {
@@ -572,6 +612,7 @@ export async function openShareModal() {
       if (state.driveReviewFileId) {
         await ensurePublicReadPermission(state.driveReviewFileId).catch(() => {});
       }
+      await ensureCompanionsPublicRead();
       startLiveSync();
     } catch (err) {
       setShareStatusLine(`Could not sync to Drive: ${err.message}`, 'error');
@@ -580,6 +621,7 @@ export async function openShareModal() {
 
   await refreshGeneratedShareLink();
   updateRelayStatusBadge();
+  updateApiKeyStatusBadge();
 }
 
 export function closeShareModal() {
@@ -606,6 +648,14 @@ function updateRelayStatusBadge() {
   }
 }
 
+function updateApiKeyStatusBadge() {
+  const badge = document.getElementById('shareApiKeyBadge');
+  if (!badge) return;
+  const hasKey = Boolean(getActiveApiKey());
+  badge.textContent = hasKey ? 'Direct 4K Active' : 'Optional';
+  badge.className = `spec-pill ${hasKey ? 'synced' : ''}`.trim();
+}
+
 async function refreshGeneratedShareLink() {
   const input = document.getElementById('shareGeneratedUrl');
   const countEl = document.getElementById('shareSummaryCounts');
@@ -618,7 +668,10 @@ async function refreshGeneratedShareLink() {
   const total = state.comments.length;
   const drawings = state.comments.filter((c) => c.annotations?.length).length;
   if (countEl) {
-    countEl.textContent = `${total} comment${total === 1 ? '' : 's'} · ${drawings} frame drawing${drawings === 1 ? '' : 's'} included`;
+    const compNote = state.companionRenditions?.length
+      ? ` · +${state.companionRenditions.length} rendition${state.companionRenditions.length === 1 ? '' : 's'}`
+      : '';
+    countEl.textContent = `${total} comment${total === 1 ? '' : 's'} · ${drawings} frame drawing${drawings === 1 ? '' : 's'}${compNote}`;
   }
 
   const hasRelay = Boolean(getActiveRelayUrl());
@@ -693,6 +746,7 @@ export function initShareModal() {
       if (checked) {
         await ensurePublicReadPermission(state.asset.id);
         if (state.driveReviewFileId) await ensurePublicReadPermission(state.driveReviewFileId).catch(() => {});
+        await ensureCompanionsPublicRead();
         state.shareConfig.enabled = true;
         await saveReviewHandler?.(false);
         startLiveSync();
@@ -789,6 +843,30 @@ export function initShareModal() {
       btn.disabled = false;
       btn.textContent = orig;
     }
+  });
+
+  // Save optional read-only domain-restricted Google Drive Browser API Key
+  document.getElementById('saveApiKeyBtn')?.addEventListener('click', async () => {
+    const inp = document.getElementById('shareApiKeyInput');
+    const raw = String(inp?.value || '').trim();
+    if (!raw) {
+      saveApiKey('');
+      await syncTokenToServiceWorker();
+      updateApiKeyStatusBadge();
+      await refreshGeneratedShareLink();
+      showToast('Cleared optional API key (guests will use Google Drive preview embed).', 'info');
+      return;
+    }
+    if (!isValidGoogleApiKey(raw)) {
+      showToast('Expected a Google Cloud Browser API key starting with AIza…', 'warn', 4200);
+      return;
+    }
+    saveApiKey(raw);
+    if (inp) inp.value = raw;
+    await syncTokenToServiceWorker();
+    updateApiKeyStatusBadge();
+    await refreshGeneratedShareLink();
+    showToast('Saved restricted API key! New share links stream directly via Turbo <video> for guests.', 'success', 4200);
   });
 
   // Immediately re-sync when user switches back to this browser tab

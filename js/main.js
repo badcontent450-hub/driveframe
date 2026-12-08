@@ -8,6 +8,7 @@ import {
   on,
   loadSavedClientId,
   saveClientId,
+  loadSavedApiKey,
   loadSavedRelayUrl,
   STORAGE_KEYS,
   showToast,
@@ -15,6 +16,7 @@ import {
 import {
   detectLocalBridge,
   getDriveFileMetadata,
+  findCompanionRenditions,
   isSignedIn,
   restoreSessionToken,
   signInGoogle,
@@ -31,6 +33,7 @@ import {
 import {
   initPlayer,
   loadAssetIntoPlayer,
+  renderQualitySelector,
   stopPlayback,
   togglePlay,
   pause,
@@ -61,6 +64,7 @@ import {
   initShareModal,
   stopLiveSync,
   buildRelayUrlFromDeployId,
+  isValidGoogleApiKey,
   extractSnapshotFromHash,
   decodeReviewSnapshot,
   fetchPublicReviewViaRelay,
@@ -87,29 +91,54 @@ function updateGuestChromeUi() {
 async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
   state.guestMode = false;
   state.guestSession = null;
+  state.companionRenditions = [];
+  state.activeStreamFileId = asset.id;
   state.asset = asset;
   updateGuestChromeUi();
   switchView('review');
-  await Promise.all([
-    loadAssetIntoPlayer(asset, null, initialTime),
+
+  const tasks = [
+    loadAssetIntoPlayer(asset, null, initialTime, { clearCache: true }),
     loadReviewForAsset(asset, reviewOpts),
-  ]);
+  ];
+
+  // Probe sibling 1080p / 720p / Proxy renditions in the same Drive folder without blocking start
+  if (asset.source === 'drive' && isSignedIn() && asset.parents?.length) {
+    findCompanionRenditions(asset).then((companions) => {
+      if (state.asset?.id !== asset.id || !companions.length) return;
+      state.companionRenditions = companions;
+      renderQualitySelector();
+      showToast(
+        `Linked ${companions[0].label} rendition — switch anytime in the top-right quality menu.`,
+        'info',
+        3600
+      );
+    });
+  }
+
+  await Promise.all(tasks);
 }
 
 /**
  * Open a shared public review link WITHOUT requiring Google sign-in or an account.
- * Loads video via Google Drive's public preview stream, and loads ALL existing comments,
- * replies, tags & vector drawings from the Google Apps Script Live Relay (or embedded
- * compressed #snap= snapshot fallback).
+ * Loads video via Turbo direct streaming when a restricted read-only Browser API key is
+ * configured (with automatic fallback to Drive's public preview embed), and loads ALL
+ * existing comments, replies, tags & vector drawings from the Google Apps Script Live Relay
+ * (or embedded compressed #snap= snapshot fallback).
  */
 async function openGuestSharedReview(launch) {
-  const { fileId, reviewId, shareToken, relayDeployId, resourceKey, initialTime, snapshotRaw } = launch;
+  const { fileId, reviewId, shareToken, relayDeployId, apiKey, resourceKey, initialTime, snapshotRaw } = launch;
 
   const relayUrl =
     window.DRIVEFRAME_TEST_RELAY ||
     (relayDeployId ? buildRelayUrlFromDeployId(relayDeployId) : '') ||
     state.shareRelayUrl ||
     '';
+
+  const effectiveApiKey =
+    (apiKey && isValidGoogleApiKey(apiKey) ? apiKey.trim() : '') ||
+    state.apiKey ||
+    (window.DRIVEFRAME_CONFIG?.googleApiKey || '').trim();
 
   let snapshotReview = null;
   if (snapshotRaw) {
@@ -157,11 +186,14 @@ async function openGuestSharedReview(launch) {
   };
 
   state.guestMode = true;
+  state.companionRenditions = Array.isArray(loadedReview?.companions) ? loadedReview.companions : [];
+  state.activeStreamFileId = fileId;
   state.guestSession = {
     fileId,
     reviewId: resolvedReviewId,
     shareToken: shareToken || '',
     relayUrl: liveReview ? relayUrl : '',
+    apiKey: effectiveApiKey,
     resourceKey: resourceKey || null,
     allowPublicComments: loadedReview ? loadedReview.allowPublicComments !== false : true,
     mode,
@@ -171,8 +203,13 @@ async function openGuestSharedReview(launch) {
   updateGuestChromeUi();
   switchView('review');
 
+  if (effectiveApiKey) {
+    await syncTokenToServiceWorker();
+  }
+
+  const startMode = effectiveApiKey ? 'direct' : 'proxy';
   await Promise.all([
-    loadAssetIntoPlayer(asset, 'proxy', initialTime),
+    loadAssetIntoPlayer(asset, startMode, initialTime, { clearCache: true }),
     loadReviewForAsset(asset, {
       preferredReviewId: resolvedReviewId,
       preloadedGuestReview: loadedReview,
@@ -196,7 +233,7 @@ async function openDriveFileById(
   fileId,
   resourceKey = null,
   initialTime = 0,
-  { reviewId = null, shareToken = null, relayDeployId = null, isShareLink = false, snapshotRaw = null } = {}
+  { reviewId = null, shareToken = null, relayDeployId = null, apiKey = '', isShareLink = false, snapshotRaw = null } = {}
 ) {
   // Zero-login guest path when recipient opens a shared link without signing in!
   if (!isSignedIn() && !state.localBridgeAvailable) {
@@ -206,6 +243,7 @@ async function openDriveFileById(
         reviewId,
         shareToken,
         relayDeployId,
+        apiKey,
         resourceKey,
         initialTime,
         snapshotRaw,
@@ -213,7 +251,7 @@ async function openDriveFileById(
       return;
     }
 
-    state.pendingDriveOpen = { fileId, resourceKey, initialTime, reviewId, shareToken, relayDeployId, snapshotRaw };
+    state.pendingDriveOpen = { fileId, resourceKey, initialTime, reviewId, shareToken, relayDeployId, apiKey, snapshotRaw };
     switchView('library');
     refreshLibrary();
     openSetupModal('connect');
@@ -252,6 +290,7 @@ async function openDriveFileById(
         reviewId,
         shareToken,
         relayDeployId,
+        apiKey,
         resourceKey,
         initialTime,
         snapshotRaw,
@@ -333,6 +372,8 @@ function parseLaunchParams() {
     const reviewId = params.get('rid') || params.get('reviewId') || null;
     const shareToken = params.get('st') || null;
     const relayDeployId = params.get('ry') || null;
+    const rawAk = params.get('ak') || '';
+    const apiKey = isValidGoogleApiKey(rawAk) ? rawAk.trim() : '';
     const isShareLink =
       params.get('share') === '1' || Boolean(shareToken || reviewId || snapshotRaw || relayDeployId);
 
@@ -344,6 +385,7 @@ function parseLaunchParams() {
       reviewId,
       shareToken,
       relayDeployId,
+      apiKey,
       isShareLink,
       snapshotRaw,
     };
@@ -515,6 +557,7 @@ function toggleSidebar() {
 
 async function bootstrap() {
   state.clientId = loadSavedClientId();
+  state.apiKey = loadSavedApiKey();
   state.shareRelayUrl = loadSavedRelayUrl();
   const savedScopePref = localStorage.getItem(STORAGE_KEYS.includeInstallScope);
   if (savedScopePref !== null) state.includeInstallScope = savedScopePref === '1';
@@ -545,10 +588,12 @@ async function bootstrap() {
   initGlobalShortcuts();
 
   document.getElementById('backToLibraryBtn')?.addEventListener('click', () => {
-    stopPlayback();
+    stopPlayback({ clearCache: true });
     stopLiveSync();
     state.guestMode = false;
     state.guestSession = null;
+    state.companionRenditions = [];
+    state.activeStreamFileId = null;
     state.asset = null;
     updateGuestChromeUi();
     switchView('library');

@@ -63,7 +63,9 @@ export function getRenderedVideoRect() {
     vw = state.asset?.width || demoCanvas?.width || 16;
     vh = state.asset?.height || demoCanvas?.height || 9;
   } else if (state.playbackMode === 'proxy') {
-    return { left: 0, top: 0, width: sw, height: sh };
+    const top = 44;
+    const bottom = 58;
+    return { left: 0, top, width: sw, height: Math.max(1, sh - top - bottom) };
   } else if (videoEl?.videoWidth && videoEl?.videoHeight) {
     vw = videoEl.videoWidth;
     vh = videoEl.videoHeight;

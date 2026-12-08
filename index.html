@@ -298,6 +298,10 @@
                   <span style="color:var(--text-muted)">·</span>
                   <span id="hudResText">—</span>
                 </div>
+                <div id="hudBufferChip" class="hud-chip mono hidden" title="Estimated stream bitrate &amp; seconds buffered ahead">
+                  <span class="buf-dot"></span>
+                  <span id="hudBufferText">—</span>
+                </div>
                 <div id="hudDrawingChip" class="hud-chip drawing-live hidden">
                   <span class="status-dot"></span>
                   <span id="hudDrawingText">Drawing on frame</span>
@@ -325,16 +329,16 @@
                   <button data-zoom="4" title="400% pixel inspection (4)">400%</button>
                 </div>
                 <select id="playbackModeSelect" class="select-compact hidden" title="Stream quality source" aria-label="Stream source">
-                  <option value="direct">Original (Direct)</option>
-                  <option value="blob">Original (Buffer)</option>
-                  <option value="proxy">Drive Proxy (Compat)</option>
+                  <option value="direct">Original (Direct Turbo)</option>
+                  <option value="blob">Original (Buffer in RAM)</option>
+                  <option value="proxy">Drive Adaptive (Preview)</option>
                 </select>
               </div>
             </div>
 
             <!-- Transformed Video + Mathematically Locked Canvas -->
             <div id="viewportTransform" class="viewport-transform-layer">
-              <video id="videoEl" playsinline preload="metadata"></video>
+              <video id="videoEl" playsinline preload="auto"></video>
               <canvas id="demoCanvas" class="hidden"></canvas>
               <iframe id="proxyFrame" class="hidden" allow="autoplay; fullscreen" title="Google Drive Video Preview"></iframe>
               <div id="overlayBox" class="overlay-box">
@@ -351,6 +355,13 @@
 
             <!-- Transient Shuttle / Action Flash -->
             <div id="viewportFlash" class="viewport-flash" aria-live="polite"></div>
+
+            <!-- Non-blocking subtle buffering indicator (with 1-click 1080p switch when companion found) -->
+            <div id="vpBufferingPill" class="vp-buffering-pill hidden" aria-live="polite">
+              <span class="spinner spinner-xs"></span>
+              <span id="vpBufferingText">Buffering stream…</span>
+              <button type="button" id="vpSwitchSmoothBtn" class="btn btn-amber btn-sm hidden" style="height:22px;padding:0 8px;font-size:10.5px;">Switch to 1080p</button>
+            </div>
 
             <!-- Stream Loading / Error / Auth State Overlay -->
             <div id="viewportStateOverlay" class="viewport-state-overlay hidden">
@@ -862,6 +873,32 @@
                 <div style="display:flex;gap:7px;">
                   <input id="shareRelayUrlInput" class="input mono" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" style="flex:1;height:33px;font-size:11px;" />
                   <button type="button" id="saveRelayUrlBtn" class="btn btn-primary btn-sm" style="height:33px;padding:0 12px;">Test &amp; Save</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Optional Restricted Browser API Key for Direct Zero-Login Guest Streaming -->
+          <div id="shareApiKeySection">
+            <details id="shareApiKeyDetails" class="relay-accordion">
+              <summary class="relay-summary">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span style="font-weight:600;font-size:12.5px;color:var(--text-primary);">Direct Guest 4K/1080p Playback (Fix Drive Preview Limit)</span>
+                </div>
+                <span id="shareApiKeyBadge" class="spec-pill">Optional</span>
+              </summary>
+              <div class="relay-body">
+                <p style="font-size:11.5px;color:var(--text-secondary);line-height:1.5;">
+                  Google Drive’s anonymous <code class="mono">/preview</code> embed sometimes displays <em>“The limit has been hit for viewers who aren’t signed in.”</em> Adding a <strong>read-only, domain-restricted Browser API Key</strong> from your existing Google Cloud project lets guests stream public videos directly via the turbo <code class="mono">&lt;video&gt;</code> player — with frame stepping, read-ahead buffering &amp; 1080p toggle.
+                </p>
+                <ol style="font-size:11.5px;color:var(--text-secondary);padding-left:18px;display:flex;flex-direction:column;gap:4px;line-height:1.5;">
+                  <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Credentials</a> (same <strong>DriveFrame</strong> project) → <strong>+ Create Credentials → API key</strong>.</li>
+                  <li>Click <strong>Edit API key</strong> → set <strong>Application restriction: Websites</strong> → add <code class="mono" id="shareApiKeyReferrer">https://badcontent450-hub.github.io/*</code>.</li>
+                  <li>Set <strong>API restrictions: Restrict key</strong> → select <strong>Google Drive API</strong> only → <strong>Save</strong>, then paste below (one time):</li>
+                </ol>
+                <div style="display:flex;gap:7px;">
+                  <input id="shareApiKeyInput" class="input mono" type="text" placeholder="AIzaSy… (referrer-restricted read-only key)" autocomplete="off" spellcheck="false" style="flex:1;height:33px;font-size:11px;" />
+                  <button type="button" id="saveApiKeyBtn" class="btn btn-primary btn-sm" style="height:33px;padding:0 12px;">Save Key</button>
                 </div>
               </div>
             </details>

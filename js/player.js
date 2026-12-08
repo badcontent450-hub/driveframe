@@ -10,6 +10,8 @@ import {
   createLocalFileUrl,
   getDriveProxyPreviewUrl,
   revokeActiveStream,
+  clearStreamCache,
+  getStreamStats,
 } from './streamEngine.js';
 import { syncOverlayGeometry, renderAnnotations, setTool } from './annotations.js';
 import { DemoPlayer } from './demoData.js';
@@ -28,9 +30,191 @@ let shuttleLevel = 0; // -4..+4 for J/K/L
 let flashTimer = null;
 let panDrag = null;
 let rvfcId = null;
+let activeLoadGen = 0;
+let waitingTimer = null;
+let bufferHudTimer = null;
+let lastBufSignature = '';
+let lastStatsFetchAt = 0;
+let cachedSwStats = null;
+let guestDirectFallbackUsed = false;
 
 export function getDemoPlayer() {
   return demoPlayer;
+}
+
+function getEffectiveApiKey() {
+  return (state.guestSession?.apiKey || state.apiKey || window.DRIVEFRAME_CONFIG?.googleApiKey || '').trim();
+}
+
+function getActiveStreamInfo(asset = state.asset, mode = state.playbackMode) {
+  if (!asset) return { file: null, isCompanion: false, label: '' };
+  if (typeof mode === 'string' && mode.startsWith('companion:')) {
+    const cid = mode.slice('companion:'.length);
+    const comp = (state.companionRenditions || []).find((c) => c.id === cid);
+    if (comp) {
+      return {
+        file: { ...comp, source: asset.source === 'bridge' ? 'bridge' : 'drive' },
+        isCompanion: true,
+        label: comp.label || 'Companion',
+      };
+    }
+  }
+  return { file: asset, isCompanion: false, label: 'Original' };
+}
+
+function findLighterCompanion() {
+  const { file: cur } = getActiveStreamInfo();
+  if (!cur || !state.companionRenditions?.length) return null;
+  const curSize = Number(cur.size) || 0;
+  const curH = Number(cur.height) || (videoEl?.videoHeight || 0);
+  return (
+    state.companionRenditions.find((c) => {
+      if (c.id === cur.id) return false;
+      if (curSize > 0 && c.size > 0 && c.size < curSize * 0.78) return true;
+      if (curH > 0 && c.height > 0 && c.height < curH) return true;
+      return false;
+    }) || null
+  );
+}
+
+function formatMbps(sizeBytes, durationSec) {
+  const bytes = Number(sizeBytes) || 0;
+  const sec = Number(durationSec) || 0;
+  if (bytes <= 0 || sec <= 1) return '';
+  const mbps = (bytes * 8) / (sec * 1_000_000);
+  if (!Number.isFinite(mbps) || mbps <= 0) return '';
+  return mbps >= 100 ? `${Math.round(mbps)} Mbps` : `${mbps.toFixed(1)} Mbps`;
+}
+
+function getActiveStreamPillSpec() {
+  const { isCompanion, label } = getActiveStreamInfo();
+  if (state.playbackMode === 'demo') return { text: 'Demo Reel (24fps)', cls: 'demo' };
+  if (state.playbackMode === 'local') return { text: 'Original · Local Disk', cls: 'synced' };
+  if (state.playbackMode === 'proxy') {
+    return {
+      text: state.guestMode ? 'Public Stream · No Login' : 'Drive Adaptive Embed',
+      cls: state.guestMode ? 'fhd' : '',
+    };
+  }
+  if (state.playbackMode === 'blob') return { text: 'Original · Buffered RAM', cls: 'synced' };
+  if (isCompanion) {
+    return { text: `${label} · ${state.swReady ? 'Turbo' : 'Direct'}`, cls: 'fhd' };
+  }
+  if (state.asset?.source === 'bridge') return { text: 'Original · Bridge 206', cls: 'synced' };
+  if (state.guestMode) return { text: 'Direct Guest · Turbo', cls: 'synced' };
+  return { text: state.swReady ? 'Original · Direct Turbo' : 'Original · Direct 206', cls: 'synced' };
+}
+
+function hideBufferingPill() {
+  clearTimeout(waitingTimer);
+  waitingTimer = null;
+  document.getElementById('vpBufferingPill')?.classList.add('hidden');
+}
+
+function scheduleBufferingPill() {
+  clearTimeout(waitingTimer);
+  waitingTimer = setTimeout(() => {
+    if (!videoEl || videoEl.paused || state.playbackMode === 'local' || state.playbackMode === 'demo' || state.playbackMode === 'proxy') {
+      return;
+    }
+    const pill = document.getElementById('vpBufferingPill');
+    const txt = document.getElementById('vpBufferingText');
+    const btn = document.getElementById('vpSwitchSmoothBtn');
+    if (!pill || !txt) return;
+
+    const { file, isCompanion, label } = getActiveStreamInfo();
+    const dur = state.duration || (state.asset?.durationMs || 0) / 1000;
+    const mbps = formatMbps(file?.size, dur);
+    txt.textContent = isCompanion
+      ? `Buffering ${label}${mbps ? ` (${mbps})` : ''}…`
+      : `Buffering original${mbps ? ` (${mbps})` : ''}…`;
+
+    const lighter = findLighterCompanion();
+    if (btn && lighter && (!state.guestMode || getEffectiveApiKey())) {
+      const sizeStr = lighter.size ? ` · ${formatBytes(lighter.size)}` : '';
+      btn.textContent = `Switch to ${lighter.label}${sizeStr}`;
+      btn.dataset.companionId = lighter.id;
+      btn.classList.remove('hidden');
+    } else if (btn) {
+      btn.classList.add('hidden');
+    }
+    pill.classList.remove('hidden');
+  }, 380);
+}
+
+function startBufferHudTimer() {
+  stopBufferHudTimer();
+  bufferHudTimer = setInterval(() => {
+    if (state.view === 'review' && videoEl && state.playbackMode !== 'demo' && state.playbackMode !== 'proxy') {
+      updateBufferedBar();
+    }
+  }, 1200);
+}
+
+function stopBufferHudTimer() {
+  if (bufferHudTimer) {
+    clearInterval(bufferHudTimer);
+    bufferHudTimer = null;
+  }
+}
+
+/**
+ * Rebuild #playbackModeSelect with Original quality + any auto-linked sibling
+ * companion renditions (e.g. 1080p Smooth, 720p Fast) sharing the same review thread.
+ */
+export function renderQualitySelector() {
+  const modeSelect = document.getElementById('playbackModeSelect');
+  if (!modeSelect) return;
+
+  const asset = state.asset;
+  if (!asset || asset.source === 'demo' || asset.source === 'local') {
+    modeSelect.classList.add('hidden');
+    return;
+  }
+
+  const hasGuestKey = Boolean(getEffectiveApiKey());
+  if (state.guestMode && !hasGuestKey) {
+    modeSelect.classList.add('hidden');
+    return;
+  }
+
+  const dur = state.duration || (asset.durationMs || 0) / 1000;
+  const primaryInfo = classifyResolution(asset.width || 0, asset.height || 0);
+  const primaryTag = primaryInfo.label && primaryInfo.label !== 'SD' ? `${primaryInfo.label} ` : '';
+  const primaryMbps = formatMbps(asset.size, dur);
+  const directLabel = `${primaryTag}Original · ${state.swReady ? 'Direct Turbo' : 'Direct'}${primaryMbps ? ` (${primaryMbps})` : ''}`;
+
+  const opts = [{ value: 'direct', label: directLabel }];
+
+  for (const c of state.companionRenditions || []) {
+    const cMbps = formatMbps(c.size, (c.durationMs || 0) / 1000 || dur);
+    const details = [c.size ? formatBytes(c.size) : '', cMbps].filter(Boolean).join(' · ');
+    opts.push({
+      value: `companion:${c.id}`,
+      label: `${c.label || 'Alt Version'}${details ? ` (${details})` : ''}`,
+    });
+  }
+
+  if (!state.guestMode) {
+    const sizeNote = asset.size ? ` (${formatBytes(asset.size)})` : '';
+    opts.push({ value: 'blob', label: `Original · Buffer in RAM${sizeNote}` });
+  }
+  opts.push({ value: 'proxy', label: 'Drive Adaptive (Preview)' });
+
+  modeSelect.innerHTML = '';
+  for (const o of opts) {
+    const optEl = document.createElement('option');
+    optEl.value = o.value;
+    optEl.textContent = o.label;
+    modeSelect.appendChild(optEl);
+  }
+
+  if (opts.some((o) => o.value === state.playbackMode)) {
+    modeSelect.value = state.playbackMode;
+  } else {
+    modeSelect.value = state.guestMode && !hasGuestKey ? 'proxy' : 'direct';
+  }
+  modeSelect.classList.remove('hidden');
 }
 
 export function initPlayer() {
@@ -52,6 +236,21 @@ export function initPlayer() {
       play();
     }
   };
+
+  document.getElementById('vpSwitchSmoothBtn')?.addEventListener('click', (e) => {
+    const cid = e.currentTarget?.dataset?.companionId;
+    if (!cid || !state.asset) return;
+    hideBufferingPill();
+    const wasPlaying = !state.paused;
+    loadAssetIntoPlayer(state.asset, `companion:${cid}`, state.currentTime, {
+      autoPlay: wasPlaying,
+      preserveLoop: true,
+    });
+    const comp = (state.companionRenditions || []).find((c) => c.id === cid);
+    if (comp) {
+      showToast(`Switched to ${comp.label} — all comments & drawings stay linked to the master.`, 'success', 3200);
+    }
+  });
 
   bindVideoEvents();
   bindTransportControls();
@@ -104,9 +303,11 @@ export function flashHud(text) {
   flashTimer = setTimeout(() => el.classList.remove('show'), 720);
 }
 
-export function stopPlayback() {
+export function stopPlayback({ clearCache = false } = {}) {
   stopReverseShuttle();
   cancelRvfc();
+  hideBufferingPill();
+  stopBufferHudTimer();
   demoPlayer?.pause();
   if (videoEl) {
     videoEl.pause();
@@ -116,26 +317,46 @@ export function stopPlayback() {
   if (proxyFrame) {
     proxyFrame.src = 'about:blank';
   }
+  lastBufSignature = '';
+  const bufEl = document.getElementById('timelineBuffered');
+  if (bufEl) bufEl.innerHTML = '';
+  document.getElementById('hudBufferChip')?.classList.add('hidden');
   revokeActiveStream();
+  if (clearCache) {
+    clearStreamCache().catch(() => {});
+  }
 }
 
-export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTime = 0) {
-  stopPlayback();
-  state.inPoint = null;
-  state.outPoint = null;
-  state.currentTime = 0;
-  state.duration = (asset.durationMs || 0) / 1000;
+export async function loadAssetIntoPlayer(
+  asset,
+  preferredMode = null,
+  initialTime = 0,
+  { autoPlay = false, preserveLoop = false, clearCache = false } = {}
+) {
+  const gen = ++activeLoadGen;
+  const keepIn = preserveLoop ? state.inPoint : null;
+  const keepOut = preserveLoop ? state.outPoint : null;
+  const prevRate = preserveLoop ? state.playbackRate : 1;
+
+  stopPlayback({ clearCache });
+
+  state.inPoint = keepIn;
+  state.outPoint = keepOut;
+  state.currentTime = Math.max(0, Number(initialTime) || 0);
+  state.duration = (asset.durationMs || 0) / 1000 || (preserveLoop ? state.duration : 0);
   state.paused = true;
-  state.playbackRate = 1;
-  state.fps = asset.fps || (window.DRIVEFRAME_CONFIG?.defaultFps ?? 24);
-  resetZoom();
+  state.playbackRate = prevRate;
+  if (!preserveLoop) {
+    state.fps = asset.fps || (window.DRIVEFRAME_CONFIG?.defaultFps ?? 24);
+    guestDirectFallbackUsed = false;
+    resetZoom();
+  }
 
   const fpsSel = document.getElementById('fpsSelect');
   if (fpsSel) fpsSel.value = String(state.fps);
   const spdSel = document.getElementById('speedSelect');
-  if (spdSel) spdSel.value = '1';
+  if (spdSel) spdSel.value = String(state.playbackRate);
 
-  const modeSelect = document.getElementById('playbackModeSelect');
   const openDriveBtn = document.getElementById('openInDriveBtn');
 
   videoEl.classList.add('hidden');
@@ -145,15 +366,16 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
   document.getElementById('composerTcBtn')?.classList.remove('hidden');
   document.getElementById('composerTcInput')?.classList.add('hidden');
 
-  updateAssetBadges(asset);
-
   if (asset.source === 'demo') {
     state.playbackMode = 'demo';
-    modeSelect?.classList.add('hidden');
+    state.activeStreamFileId = asset.id;
+    renderQualitySelector();
     openDriveBtn?.classList.add('hidden');
+    updateAssetBadges(asset);
     demoPlayer?.setVisible(true);
     hideStateOverlay();
     await demoPlayer.load(asset);
+    if (gen !== activeLoadGen) return;
     state.duration = demoPlayer.duration;
     if (initialTime > 0) demoPlayer.currentTime = Math.min(initialTime, state.duration);
     syncOverlayGeometry();
@@ -165,26 +387,39 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
 
   if (asset.source === 'local' && asset.localFile) {
     state.playbackMode = 'local';
-    modeSelect?.classList.add('hidden');
+    state.activeStreamFileId = asset.id;
+    renderQualitySelector();
     openDriveBtn?.classList.add('hidden');
+    updateAssetBadges(asset);
     videoEl.classList.remove('hidden');
     hideStateOverlay();
     const url = createLocalFileUrl(asset.localFile);
     videoEl.src = url;
     videoEl.load();
     setStreamPill('Original · Local Disk', 'synced');
-    if (initialTime > 0) {
-      videoEl.addEventListener('loadedmetadata', () => seekTo(initialTime), { once: true });
-    }
+    attachInitialSeekAndPlay(gen, initialTime, autoPlay);
     return;
   }
 
   // Google Drive or Local Bridge Asset
-  modeSelect?.classList.toggle('hidden', Boolean(state.guestMode));
   openDriveBtn?.classList.toggle('hidden', !asset.webViewLink);
-  const mode = state.guestMode ? 'proxy' : preferredMode || 'direct';
+  const hasGuestKey = Boolean(getEffectiveApiKey());
+  let mode = preferredMode;
+  if (!mode) {
+    mode = state.guestMode ? (hasGuestKey ? 'direct' : 'proxy') : 'direct';
+  }
+  if (state.guestMode && !hasGuestKey && mode !== 'proxy') {
+    mode = 'proxy';
+  }
+  if (mode.startsWith('companion:') && !getActiveStreamInfo(asset, mode).isCompanion) {
+    mode = 'direct';
+  }
+
   state.playbackMode = mode;
-  if (modeSelect) modeSelect.value = mode;
+  const { file: streamFile, isCompanion, label: streamLabel } = getActiveStreamInfo(asset, mode);
+  state.activeStreamFileId = streamFile?.id || asset.id;
+  renderQualitySelector();
+  updateAssetBadges(asset);
 
   // Toggle editable MM:SS composer input when using cross-origin Drive preview iframe
   document.getElementById('composerTcBtn')?.classList.toggle('hidden', mode === 'proxy');
@@ -199,9 +434,10 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
     syncOverlayGeometry();
     updateTimecodeUi();
     renderTimelineMarkers();
-    setStreamPill(state.guestMode ? 'Public Stream · No Login' : 'Drive Proxy Embed', state.guestMode ? 'fhd' : '');
+    const spec = getActiveStreamPillSpec();
+    setStreamPill(spec.text, spec.cls);
     if (!state.guestMode) {
-      showToast('Proxy mode active — select any drawing tool to annotate over the player.', 'info', 3800);
+      showToast('Drive Adaptive mode active — select any drawing tool to annotate over the player.', 'info', 3600);
     }
     return;
   }
@@ -217,16 +453,17 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
         progress: 2,
         actions: [
           {
-            label: 'Switch to Direct Stream',
-            onClick: () => loadAssetIntoPlayer(asset, 'direct', state.currentTime),
+            label: 'Switch to Direct Turbo',
+            onClick: () => loadAssetIntoPlayer(asset, 'direct', state.currentTime, { preserveLoop: true }),
           },
           {
-            label: 'Use Drive Proxy',
-            onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime),
+            label: 'Use Drive Adaptive',
+            onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime, { preserveLoop: true }),
           },
         ],
       });
       const blobUrl = await fetchDriveFileAsBlob(asset, ({ pct, label }) => {
+        if (gen !== activeLoadGen) return;
         showStateOverlay({
           title: label,
           sub: 'Zero compression — original binary from Google Drive.',
@@ -234,72 +471,114 @@ export async function loadAssetIntoPlayer(asset, preferredMode = null, initialTi
           progress: pct,
           actions: [
             {
-              label: 'Cancel / Proxy',
-              onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime),
+              label: 'Cancel / Adaptive',
+              onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime, { preserveLoop: true }),
             },
           ],
         });
       });
+      if (gen !== activeLoadGen) return;
       videoEl.src = blobUrl;
       videoEl.load();
-      setStreamPill('Original · Buffered', 'synced');
-      if (initialTime > 0) {
-        videoEl.addEventListener('loadedmetadata', () => seekTo(initialTime), { once: true });
-      }
+      setStreamPill('Original · Buffered RAM', 'synced');
+      attachInitialSeekAndPlay(gen, initialTime, autoPlay);
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (gen !== activeLoadGen || err?.name === 'AbortError') return;
       showCodecOrStreamError(asset, err.message);
     }
     return;
   }
 
-  // Default: Direct HTTP 206 Byte-Range Streaming via Service Worker (or Local Bridge)
+  // Default: Direct HTTP 206 Byte-Range Turbo Streaming (with 48 MB SW read-ahead prefetch)
+  const useApiKeyOnly = Boolean(state.guestMode);
+  const durEst = state.duration || (streamFile.durationMs || asset.durationMs || 0) / 1000;
+  const mbpsStr = formatMbps(streamFile.size, durEst);
   showStateOverlay({
-    title: 'Opening direct original-quality stream…',
-    sub: `${asset.name} (${formatBytes(asset.size)}) — HTTP 206 byte-range direct from Google Drive.`,
+    title: isCompanion ? `Switching to ${streamLabel}…` : 'Opening direct turbo stream…',
+    sub: `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — 48 MB read-ahead cache active.`,
     spinner: true,
   });
 
-  const streamUrl = await buildDirectDriveUrl(asset);
+  const streamUrl = await buildDirectDriveUrl(streamFile, { useApiKeyOnly });
+  if (gen !== activeLoadGen) return;
+
   if (!streamUrl) {
+    if (useApiKeyOnly) {
+      return loadAssetIntoPlayer(asset, 'proxy', initialTime, { preserveLoop });
+    }
     // SW not controlling (e.g. private browsing) — auto-switch for files <= 400MB or ask user
-    if (asset.size > 0 && asset.size <= 400 * 1024 * 1024) {
+    if (streamFile.size > 0 && streamFile.size <= 400 * 1024 * 1024) {
       showToast('Service Worker inactive — buffering original file into browser memory.', 'warn');
-      return loadAssetIntoPlayer(asset, 'blob', initialTime);
+      return loadAssetIntoPlayer(asset, 'blob', initialTime, { autoPlay, preserveLoop });
     }
     showStateOverlay({
-      title: 'Direct 4K Stream Engine needs a quick reload',
-      sub: 'Reload once to activate the Service Worker byte-range streamer, or pick another mode below.',
+      title: 'Direct 4K Turbo Engine needs a quick reload',
+      sub: 'Reload once to activate the Service Worker read-ahead streamer, or pick another mode below.',
       spinner: false,
       actions: [
         { label: 'Reload Page', cls: 'btn-primary', onClick: () => location.reload() },
-        { label: 'Buffer Original in RAM', onClick: () => loadAssetIntoPlayer(asset, 'blob', initialTime) },
-        { label: 'Open Drive Proxy', onClick: () => loadAssetIntoPlayer(asset, 'proxy', initialTime) },
+        { label: 'Buffer Original in RAM', onClick: () => loadAssetIntoPlayer(asset, 'blob', initialTime, { preserveLoop }) },
+        { label: 'Open Drive Adaptive', onClick: () => loadAssetIntoPlayer(asset, 'proxy', initialTime, { preserveLoop }) },
       ],
     });
     return;
   }
 
-  videoEl.src = streamUrl;
-  videoEl.load();
-  setStreamPill(asset.source === 'bridge' ? 'Original · Bridge 206' : 'Original · Direct 206', 'synced');
-  if (initialTime > 0) {
-    videoEl.addEventListener('loadedmetadata', () => seekTo(initialTime), { once: true });
+  // Keep canvas untainted for same-origin SW stream; omit crossOrigin if direct googleapis API-key fallback
+  if (streamUrl.startsWith('https://www.googleapis.com/')) {
+    videoEl.crossOrigin = 'anonymous';
+  } else {
+    videoEl.removeAttribute('crossorigin');
   }
+
+  videoEl.src = streamUrl;
+  videoEl.playbackRate = state.playbackRate || 1;
+  videoEl.load();
+  const pillSpec = getActiveStreamPillSpec();
+  setStreamPill(pillSpec.text, pillSpec.cls);
+  startBufferHudTimer();
+  attachInitialSeekAndPlay(gen, initialTime, autoPlay);
+}
+
+function attachInitialSeekAndPlay(gen, initialTime, autoPlay) {
+  if (initialTime <= 0 && !autoPlay) return;
+  const onMeta = () => {
+    if (gen !== activeLoadGen) return;
+    if (initialTime > 0) {
+      seekTo(initialTime);
+    }
+    if (autoPlay) {
+      videoEl.playbackRate = state.playbackRate || 1;
+      videoEl.play().catch(() => {});
+    }
+  };
+  videoEl.addEventListener('loadedmetadata', onMeta, { once: true });
 }
 
 function showCodecOrStreamError(asset, message) {
+  const lighter = findLighterCompanion();
+  const actions = [
+    { label: 'Retry Direct Turbo', cls: 'btn-primary', onClick: () => loadAssetIntoPlayer(asset, 'direct', state.currentTime, { preserveLoop: true }) },
+  ];
+  if (lighter) {
+    actions.push({
+      label: `Try ${lighter.label} (${formatBytes(lighter.size)})`,
+      cls: 'btn-amber',
+      onClick: () => loadAssetIntoPlayer(asset, `companion:${lighter.id}`, state.currentTime, { preserveLoop: true }),
+    });
+  }
+  if (!state.guestMode) {
+    actions.push({ label: 'Buffer Full Original', onClick: () => loadAssetIntoPlayer(asset, 'blob', state.currentTime, { preserveLoop: true }) });
+  }
+  actions.push({ label: 'Use Drive Adaptive Player', cls: lighter ? 'btn-secondary' : 'btn-amber', onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime, { preserveLoop: true }) });
+
   showStateOverlay({
-    title: 'Could not decode original stream in this browser',
+    title: 'Could not decode stream in this browser',
     sub:
       message ||
-      'This file may use a cinema codec browsers cannot decode natively (e.g. ProRes, DNxHR, or MKV/AC-3), or access expired.',
+      'This file may use a cinema codec browsers cannot decode natively (e.g. ProRes, DNxHR, or MKV/AC-3), hit Google Drive download quota, or access expired.',
     spinner: false,
-    actions: [
-      { label: 'Retry Direct 206', cls: 'btn-primary', onClick: () => loadAssetIntoPlayer(asset, 'direct', state.currentTime) },
-      { label: 'Buffer Full Original', onClick: () => loadAssetIntoPlayer(asset, 'blob', state.currentTime) },
-      { label: 'Use Drive Proxy Player', cls: 'btn-amber', onClick: () => loadAssetIntoPlayer(asset, 'proxy', state.currentTime) },
-    ],
+    actions,
   });
 }
 
@@ -314,20 +593,25 @@ export function updateAssetBadges(asset) {
   const titleEl = document.getElementById('reviewAssetTitle');
   const resPill = document.getElementById('reviewResPill');
   const hudRes = document.getElementById('hudResText');
+  const { file: activeFile, isCompanion } = getActiveStreamInfo(asset, state.playbackMode);
 
   if (titleEl) {
     titleEl.textContent = asset.name;
     titleEl.title = `${asset.name} (${formatBytes(asset.size)})`;
   }
 
-  const w = (state.playbackMode !== 'demo' && videoEl?.videoWidth) || asset.width || 0;
-  const h = (state.playbackMode !== 'demo' && videoEl?.videoHeight) || asset.height || 0;
+  const w = (state.playbackMode !== 'demo' && state.playbackMode !== 'proxy' && videoEl?.videoWidth) || activeFile?.width || asset.width || 0;
+  const h = (state.playbackMode !== 'demo' && state.playbackMode !== 'proxy' && videoEl?.videoHeight) || activeFile?.height || asset.height || 0;
   const info = classifyResolution(w, h);
 
   if (resPill) {
-    resPill.textContent = info.label;
+    resPill.textContent = isCompanion ? `${info.label} · Sync` : info.label;
     resPill.className = `spec-pill ${info.tier === 'uhd' ? 'uhd' : info.tier === 'fhd' ? 'fhd' : ''}`;
-    resPill.title = info.dims ? `Original pixels: ${info.dims}` : 'Original resolution';
+    resPill.title = isCompanion
+      ? `Playing ${activeFile?.name} (${info.dims || info.label}) — comments save to primary ${asset.name}`
+      : info.dims
+      ? `Original pixels: ${info.dims}`
+      : 'Original resolution';
   }
   if (hudRes) {
     hudRes.textContent = info.dims ? `${info.dims} · ${state.fps}fps` : `${state.fps}fps`;
@@ -362,10 +646,15 @@ function bindVideoEvents() {
     if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
       state.duration = videoEl.duration;
     }
+    const { isCompanion } = getActiveStreamInfo();
     if (state.asset && videoEl.videoWidth) {
-      state.asset.width = videoEl.videoWidth;
-      state.asset.height = videoEl.videoHeight;
+      // Preserve primary 4K master dimensions when playing a lighter 1080p companion
+      if (!isCompanion) {
+        state.asset.width = videoEl.videoWidth;
+        state.asset.height = videoEl.videoHeight;
+      }
       updateAssetBadges(state.asset);
+      renderQualitySelector();
     }
     syncOverlayGeometry();
     updateTimecodeUi();
@@ -375,20 +664,30 @@ function bindVideoEvents() {
 
   videoEl.addEventListener('canplay', () => {
     hideStateOverlay();
+    hideBufferingPill();
+    updateBufferedBar();
+  });
+
+  videoEl.addEventListener('canplaythrough', () => {
+    hideBufferingPill();
     updateBufferedBar();
   });
 
   videoEl.addEventListener('waiting', () => {
     if (!videoEl.paused && state.playbackMode !== 'local') {
-      setStreamPill('Buffering 206…', '');
+      setStreamPill('Buffering…', 'uhd');
+      scheduleBufferingPill();
+      updateBufferedBar();
     }
   });
 
   videoEl.addEventListener('playing', () => {
     hideStateOverlay();
-    if (state.asset?.source === 'drive') setStreamPill('Original · Direct 206', 'synced');
-    else if (state.asset?.source === 'bridge') setStreamPill('Original · Bridge 206', 'synced');
+    hideBufferingPill();
+    const spec = getActiveStreamPillSpec();
+    setStreamPill(spec.text, spec.cls);
     syncPlayPauseUi();
+    updateBufferedBar();
     startRvfc();
   });
 
@@ -402,6 +701,9 @@ function bindVideoEvents() {
   videoEl.addEventListener('pause', () => {
     state.paused = true;
     cancelRvfc();
+    hideBufferingPill();
+    const spec = getActiveStreamPillSpec();
+    setStreamPill(spec.text, spec.cls);
     syncPlayPauseUi();
     handleTimeTick(videoEl.currentTime);
   });
@@ -411,12 +713,15 @@ function bindVideoEvents() {
   });
 
   videoEl.addEventListener('seeked', () => {
+    hideBufferingPill();
     handleTimeTick(videoEl.currentTime);
+    updateBufferedBar();
   });
 
   videoEl.addEventListener('progress', updateBufferedBar);
 
   videoEl.addEventListener('ended', () => {
+    hideBufferingPill();
     if (state.loop) {
       seekTo(state.inPoint ?? 0);
       play();
@@ -425,10 +730,20 @@ function bindVideoEvents() {
 
   videoEl.addEventListener('error', () => {
     if (!state.asset || state.playbackMode === 'demo' || state.playbackMode === 'proxy') return;
+    hideBufferingPill();
+
+    // Auto-fallback for zero-login guests when API key hits Drive download quota (403/429) or referrer block
+    if (state.guestMode && !guestDirectFallbackUsed) {
+      guestDirectFallbackUsed = true;
+      showToast('Direct guest stream unavailable (quota or API key restriction) — switched to Drive Preview.', 'warn', 4800);
+      loadAssetIntoPlayer(state.asset, 'proxy', state.currentTime, { preserveLoop: true });
+      return;
+    }
+
     const code = videoEl.error?.code;
     const msg =
       code === 4
-        ? 'Format/codec not natively supported by this browser (e.g. ProRes/MKV/HEVC) or unauthorized stream.'
+        ? 'Format/codec not natively supported by this browser (e.g. ProRes/MKV/HEVC), unauthorized stream, or Drive quota limit.'
         : code === 2
         ? 'Network interruption while streaming from Google Drive.'
         : code === 3
@@ -668,11 +983,106 @@ export function updateTimecodeUi() {
 
 function updateBufferedBar() {
   const el = document.getElementById('timelineBuffered');
-  if (!el || !videoEl || !state.duration || !videoEl.buffered?.length) return;
+  const chip = document.getElementById('hudBufferChip');
+  const chipTxt = document.getElementById('hudBufferText');
+  const dur = state.duration || 0;
+
+  if (!videoEl || !dur || state.playbackMode === 'demo' || state.playbackMode === 'proxy') {
+    if (el && lastBufSignature !== '') {
+      el.innerHTML = '';
+      lastBufSignature = '';
+    }
+    chip?.classList.add('hidden');
+    return;
+  }
+
+  let aheadSec = 0;
+  let reachedEof = false;
+  const segments = [];
+  const cur = Number(videoEl.currentTime) || state.currentTime || 0;
+
   try {
-    const end = videoEl.buffered.end(videoEl.buffered.length - 1);
-    el.style.width = `${Math.min(100, (end / state.duration) * 100)}%`;
+    const buf = videoEl.buffered;
+    const len = buf ? buf.length : 0;
+    for (let i = 0; i < len; i++) {
+      const s = Math.max(0, Math.min(dur, buf.start(i)));
+      const e = Math.max(s, Math.min(dur, buf.end(i)));
+      if (e - s < 0.05) continue;
+      segments.push([s, e]);
+      if (cur >= s - 0.35 && cur <= e + 0.15) {
+        aheadSec = Math.max(aheadSec, e - cur);
+        if (dur - e <= 0.6) reachedEof = true;
+      }
+    }
   } catch {}
+
+  if (el) {
+    const sig = segments.map(([s, e]) => `${((s / dur) * 100).toFixed(2)}:${(((e - s) / dur) * 100).toFixed(2)}`).join('|');
+    if (sig !== lastBufSignature) {
+      lastBufSignature = sig;
+      el.innerHTML = '';
+      for (const [s, e] of segments) {
+        const segEl = document.createElement('div');
+        segEl.className = 'timeline-buf-seg';
+        segEl.style.left = `${(s / dur) * 100}%`;
+        segEl.style.width = `${Math.max(0.25, ((e - s) / dur) * 100)}%`;
+        el.appendChild(segEl);
+      }
+    }
+  }
+
+  if (!chip || !chipTxt) return;
+
+  const { file } = getActiveStreamInfo();
+  const mbps = formatMbps(file?.size, dur);
+
+  if (state.playbackMode === 'local') {
+    chip.className = 'hud-chip mono buf-good';
+    chipTxt.textContent = mbps ? `Local · ${mbps}` : 'Local Disk';
+    chip.title = 'Playing directly from local disk — zero network buffering';
+    return;
+  }
+
+  if (state.playbackMode === 'blob') {
+    chip.className = 'hud-chip mono buf-good';
+    chipTxt.textContent = mbps ? `${mbps} · RAM 100%` : 'RAM 100%';
+    chip.title = 'Entire original file buffered in browser memory';
+    return;
+  }
+
+  const aheadLabel = reachedEof
+    ? 'EOF buffered'
+    : aheadSec >= 60
+    ? `+${Math.round(aheadSec)}s buf`
+    : aheadSec >= 10
+    ? `+${Math.round(aheadSec)}s buf`
+    : `+${aheadSec.toFixed(1)}s buf`;
+
+  chipTxt.textContent = mbps ? `${mbps} · ${aheadLabel}` : aheadLabel;
+
+  let healthCls = 'buf-low';
+  if (reachedEof || aheadSec >= 6) healthCls = 'buf-good';
+  else if (aheadSec >= 2.5) healthCls = 'buf-warn';
+  chip.className = `hud-chip mono ${healthCls}`;
+
+  // Refresh SW cache stats occasionally for rich hover diagnostics
+  const now = Date.now();
+  if (state.swReady && now - lastStatsFetchAt > 4000) {
+    lastStatsFetchAt = now;
+    getStreamStats()
+      .then((st) => {
+        if (st?.ok) cachedSwStats = st;
+      })
+      .catch(() => {});
+  }
+
+  if (cachedSwStats) {
+    const cachedStr = formatBytes(cachedSwStats.cachedBytes || 0);
+    const speedStr = cachedSwStats.lastBps ? ` · Last fetch ${formatBytes(cachedSwStats.lastBps)}/s` : '';
+    chip.title = `Turbo SW v${cachedSwStats.version || '2'} · ${cachedStr} cached (${cachedSwStats.hits || 0} hits / ${cachedSwStats.misses || 0} misses)${speedStr}`;
+  } else {
+    chip.title = 'Estimated stream bitrate & seconds buffered ahead of playhead (pause briefly to build extra cushion)';
+  }
 }
 
 export function renderTimelineMarkers() {
@@ -840,7 +1250,11 @@ function bindTransportControls() {
 
   document.getElementById('playbackModeSelect')?.addEventListener('change', (e) => {
     if (!state.asset) return;
-    loadAssetIntoPlayer(state.asset, e.target.value, state.currentTime);
+    const wasPlaying = !state.paused && state.playbackMode !== 'proxy';
+    loadAssetIntoPlayer(state.asset, e.target.value, state.currentTime, {
+      autoPlay: wasPlaying,
+      preserveLoop: true,
+    });
   });
 
   document.getElementById('openInDriveBtn')?.addEventListener('click', () => {

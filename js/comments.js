@@ -22,7 +22,7 @@ import {
   pad2,
 } from './timecode.js';
 import { buildAnnotationMiniSvg, renderAnnotations, resetDraftSilent, setTool, updateDraftUi } from './annotations.js';
-import { renderTimelineMarkers, seekTo, pause, updateTimecodeUi, updateAssetBadges } from './player.js';
+import { renderTimelineMarkers, seekTo, pause, updateTimecodeUi, updateAssetBadges, renderQualitySelector } from './player.js';
 import { isSignedIn, loadReviewFromDrive, saveReviewToDrive } from './driveApi.js';
 import {
   configureShareHandlers,
@@ -56,6 +56,10 @@ export function initComments() {
       if (remote?.duration > 0 && !state.duration) {
         state.duration = Number(remote.duration);
         updateTimecodeUi();
+      }
+      if (state.guestMode && Array.isArray(remote?.companions) && remote.companions.length && !state.companionRenditions.length) {
+        state.companionRenditions = remote.companions;
+        renderQualitySelector();
       }
       renderGuestBanner();
       // Avoid blowing away an in-progress reply text input during background polling
@@ -321,6 +325,10 @@ export async function loadReviewForAsset(asset, { preferredReviewId = null, prel
       if (preloadedGuestReview.height > 0) asset.height = Number(preloadedGuestReview.height);
       if (preloadedGuestReview.size > 0) asset.size = Number(preloadedGuestReview.size);
       if (preloadedGuestReview.fileName) asset.name = preloadedGuestReview.fileName;
+      if (Array.isArray(preloadedGuestReview.companions) && preloadedGuestReview.companions.length) {
+        state.companionRenditions = preloadedGuestReview.companions;
+        renderQualitySelector();
+      }
       updateAssetBadges(asset);
       updateTimecodeUi();
       renderTimelineMarkers();
@@ -403,6 +411,17 @@ export function applyReviewData(review) {
 
 export function buildReviewPayload() {
   const now = new Date().toISOString();
+  const companions = (state.companionRenditions || []).slice(0, 6).map((c) => ({
+    id: c.id,
+    name: c.name || '',
+    size: Number(c.size) || 0,
+    mimeType: c.mimeType || 'video/mp4',
+    width: Number(c.width) || 0,
+    height: Number(c.height) || 0,
+    durationMs: Number(c.durationMs) || 0,
+    label: c.label || '',
+    resourceKey: c.resourceKey || null,
+  }));
   return {
     version: 1,
     app: 'DriveFrame',
@@ -421,6 +440,7 @@ export function buildReviewPayload() {
       token: String(state.shareConfig?.token || ''),
       allowPublicComments: state.shareConfig?.allowPublicComments !== false,
     },
+    companions,
     comments: state.comments,
   };
 }

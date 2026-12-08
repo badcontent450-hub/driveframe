@@ -439,8 +439,13 @@
 }
 
 #proxyFrame {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  right: 0;
+  bottom: 58px;
   width: 100%;
-  height: 100%;
+  height: calc(100% - 102px);
   border: none;
   background: #000;
 }

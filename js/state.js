@@ -4,6 +4,7 @@
 
 export const STORAGE_KEYS = {
   clientId: 'driveframe_google_client_id',
+  apiKey: 'driveframe_google_api_key',
   shareRelayUrl: 'driveframe_share_relay_url',
   includeInstallScope: 'driveframe_include_install_scope',
   reviewerName: 'driveframe_reviewer_name',
@@ -31,6 +32,7 @@ export const state = {
 
   // Google Auth state
   clientId: '',
+  apiKey: '',
   shareRelayUrl: '',
   includeInstallScope: true,
   accessToken: null,
@@ -53,8 +55,10 @@ export const state = {
 
   // Active review asset
   asset: null,
+  companionRenditions: [], // Sibling 1080p/720p/Proxy versions auto-linked in same Drive folder
+  activeStreamFileId: null, // May point to a 1080p companion while comments stay tied to asset.id!
   // { id, name, source: 'drive'|'local'|'demo'|'bridge', size, mimeType, width, height, durationMs, fps, webViewLink, thumbnailLink, resourceKey, localFile, demoScene }
-  playbackMode: 'direct', // 'direct' | 'blob' | 'proxy' | 'local' | 'demo'
+  playbackMode: 'direct', // 'direct' | 'blob' | 'proxy' | 'local' | 'demo' | 'companion:<id>'
   duration: 0,
   currentTime: 0,
   paused: true,
@@ -87,7 +91,7 @@ export const state = {
 
   // Zero-login guest share session (when recipient opens a public Share link without Google login)
   guestMode: false,
-  guestSession: null, // { fileId, reviewId, shareToken, relayUrl, resourceKey, allowPublicComments, mode: 'relay'|'snapshot', hasLocalDrafts: false }
+  guestSession: null, // { fileId, reviewId, shareToken, relayUrl, apiKey, resourceKey, allowPublicComments, mode: 'relay'|'snapshot', hasLocalDrafts: false }
 
   // Comment sidebar UI state
   commentFilter: 'all',
@@ -145,6 +149,19 @@ export function saveClientId(id) {
   state.clientId = clean;
   if (clean) localStorage.setItem(STORAGE_KEYS.clientId, clean);
   else localStorage.removeItem(STORAGE_KEYS.clientId);
+}
+
+export function loadSavedApiKey() {
+  const cfg = (window.DRIVEFRAME_CONFIG && window.DRIVEFRAME_CONFIG.googleApiKey) || '';
+  const stored = localStorage.getItem(STORAGE_KEYS.apiKey) || '';
+  return (stored || cfg).trim();
+}
+
+export function saveApiKey(key) {
+  const clean = String(key || '').trim();
+  state.apiKey = clean;
+  if (clean) localStorage.setItem(STORAGE_KEYS.apiKey, clean);
+  else localStorage.removeItem(STORAGE_KEYS.apiKey);
 }
 
 export function loadSavedRelayUrl() {

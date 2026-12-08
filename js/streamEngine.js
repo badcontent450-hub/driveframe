@@ -1,15 +1,9 @@
 /**
- * Direct Original-Quality Video Streaming Engine
+ * Direct Original-Quality Video Streaming Engine (v2.0)
  *
- * 1. Primary (4K/1080p multi-GB): Registers ./sw.js Service Worker and loads
- *    ./__drive_stream__/{fileId}?size=...&mime=... so <video> sends native
- *    HTTP 206 Partial Content byte-range requests with zero RAM bloat and zero
- *    compression.
- * 2. Fallback A (No SW / Private Mode): Streaming fetch() into Blob with live
- *    MB/s progress readout (supports original 4K/1080p playback).
- * 3. Fallback B (Non-browser codecs like ProRes/DNxHR): Google Drive /preview
- *    embed iframe toggle.
- * 4. Local / Google Drive for Desktop (G:\My Drive\...): Instant objectURL.
+ * Coordinates with sw.js v2.0 (24 MB chunks, 48 MB read-ahead prefetch pipeline,
+ * 96 MB bounded LRU cache, progressive in-flight slice sharing, and optional
+ * restricted Browser API Key direct streaming for zero-login guests).
  */
 
 import { state, emit } from './state.js';
@@ -37,6 +31,10 @@ function postMessageWithAck(target, msg, timeoutMs = 2500) {
   });
 }
 
+function getEffectiveApiKey() {
+  return (state.guestSession?.apiKey || state.apiKey || window.DRIVEFRAME_CONFIG?.googleApiKey || '').trim();
+}
+
 export async function initStreamEngine() {
   if (!('serviceWorker' in navigator)) {
     state.swReady = false;
@@ -44,24 +42,24 @@ export async function initStreamEngine() {
     return false;
   }
 
-  // Listen for token refresh requests when the browser wakes up an idle SW
   navigator.serviceWorker.addEventListener('message', async (event) => {
     const data = event.data || {};
     if (data.type === 'REQUEST_TOKEN' && event.ports?.[0]) {
-      const token = await ensureFreshToken(Boolean(data.forceRefresh));
+      const token = state.guestMode ? null : await ensureFreshToken(Boolean(data.forceRefresh));
       event.ports[0].postMessage({
         token: token || null,
         expiresAt: state.tokenExpiresAt || 0,
+        apiKey: getEffectiveApiKey(),
         resourceKeys: state.resourceKeys || {},
       });
     }
   });
 
   try {
-    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
+    reg.update().catch(() => {});
     await navigator.serviceWorker.ready;
 
-    // If first-ever visit, wait briefly for clients.claim() to attach controller
     if (!navigator.serviceWorker.controller) {
       await new Promise((resolve) => {
         const timer = setTimeout(resolve, 1400);
@@ -96,17 +94,31 @@ export async function syncTokenToServiceWorker() {
   if (!('serviceWorker' in navigator)) return false;
   const ctrl = navigator.serviceWorker.controller;
   if (!ctrl) return false;
-  if (!state.accessToken) {
+  const apiKey = getEffectiveApiKey();
+  if (!state.accessToken && !apiKey) {
     await postMessageWithAck(ctrl, { type: 'CLEAR_TOKEN' });
     return true;
   }
   const ack = await postMessageWithAck(ctrl, {
     type: 'SET_TOKEN',
-    token: state.accessToken,
-    expiresAt: state.tokenExpiresAt,
+    token: state.accessToken || null,
+    expiresAt: state.tokenExpiresAt || 0,
+    apiKey,
     resourceKeys: state.resourceKeys || {},
   });
   return Boolean(ack?.ok);
+}
+
+export async function clearStreamCache(keepFileId = null) {
+  const ctrl = navigator.serviceWorker?.controller;
+  if (!ctrl) return;
+  await postMessageWithAck(ctrl, { type: 'CLEAR_CACHE', keepFileId }, 1200);
+}
+
+export async function getStreamStats() {
+  const ctrl = navigator.serviceWorker?.controller;
+  if (!ctrl) return null;
+  return postMessageWithAck(ctrl, { type: 'GET_STATS' }, 800);
 }
 
 function updateSwPill() {
@@ -118,12 +130,12 @@ function updateSwPill() {
     pill.title = 'Connected to local DriveFrame server with HTTP 206 byte-range streaming';
   } else if (state.swReady) {
     pill.className = 'spec-pill synced';
-    pill.innerHTML = `<span class="status-dot"></span><span>Direct 4K Engine</span>`;
-    pill.title = 'Service Worker active — streams original 4K/1080p directly via HTTP 206 Range requests';
+    pill.innerHTML = `<span class="status-dot"></span><span>Direct 4K Turbo</span>`;
+    pill.title = 'Service Worker v2 active — 24 MB read-ahead prefetch + 96 MB LRU cache for smooth 4K playback';
   } else {
     pill.className = 'spec-pill';
     pill.innerHTML = `<span class="status-dot"></span><span>Buffer / Local Mode</span>`;
-    pill.title = 'Reload once or use HTTPS for Service Worker zero-memory streaming';
+    pill.title = 'Reload once or use HTTPS for Service Worker read-ahead streaming';
   }
 }
 
@@ -139,35 +151,47 @@ export function revokeActiveStream() {
 }
 
 /**
- * Build the direct byte-range stream URL for a Google Drive file.
+ * Build the direct byte-range stream URL for a Google Drive file (or companion rendition).
+ * Supports both signed-in OAuth AND zero-login guest API key streaming.
  */
-export async function buildDirectDriveUrl(asset) {
-  if (asset.source === 'bridge') {
+export async function buildDirectDriveUrl(fileMeta, { useApiKeyOnly = false } = {}) {
+  if (fileMeta.source === 'bridge') {
     const qs = new URLSearchParams({
-      size: String(asset.size || 0),
-      mime: asset.mimeType || 'video/mp4',
+      size: String(fileMeta.size || 0),
+      mime: fileMeta.mimeType || 'video/mp4',
     });
-    return `./api/drive/stream/${encodeURIComponent(asset.id)}?${qs}`;
+    return `./api/drive/stream/${encodeURIComponent(fileMeta.id)}?${qs}`;
   }
+
+  const apiKey = getEffectiveApiKey();
+  if (useApiKeyOnly && !apiKey) return null;
 
   if (!navigator.serviceWorker?.controller) {
     await initStreamEngine();
   }
-  if (!navigator.serviceWorker?.controller) {
-    return null;
+
+  // If SW is ready, always prefer SW so we get 48 MB read-ahead prefetching + untainted canvas!
+  if (navigator.serviceWorker?.controller) {
+    await syncTokenToServiceWorker();
+    const qs = new URLSearchParams({
+      mime: fileMeta.mimeType || 'video/mp4',
+    });
+    if (fileMeta.size > 0) qs.set('size', String(fileMeta.size));
+    if (fileMeta.resourceKey) qs.set('rk', fileMeta.resourceKey);
+    if (useApiKeyOnly) {
+      qs.set('mode', 'apikey');
+    }
+    return `./__drive_stream__/${encodeURIComponent(fileMeta.id)}?${qs}`;
   }
-  await syncTokenToServiceWorker();
-  const qs = new URLSearchParams({
-    mime: asset.mimeType || 'video/mp4',
-  });
-  if (asset.size > 0) qs.set('size', String(asset.size));
-  if (asset.resourceKey) qs.set('rk', asset.resourceKey);
-  return `./__drive_stream__/${encodeURIComponent(asset.id)}?${qs}`;
+
+  // Direct API-key <video src> works even without Service Worker (e.g. Incognito/Safari!)
+  if (useApiKeyOnly && apiKey) {
+    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileMeta.id)}?alt=media&key=${encodeURIComponent(apiKey)}&supportsAllDrives=true&acknowledgeAbuse=true`;
+  }
+
+  return null;
 }
 
-/**
- * Fallback: Fetch full original binary from Google Drive with progress events into a Blob URL.
- */
 export async function fetchDriveFileAsBlob(asset, onProgress) {
   revokeActiveStream();
   const token = await ensureFreshToken(false);
@@ -201,9 +225,10 @@ export async function fetchDriveFileAsBlob(asset, onProgress) {
       loaded,
       total,
       pct,
-      label: total > 0
-        ? `Buffering original file: ${formatBytes(loaded)} / ${formatBytes(total)} (${formatBytes(speed)}/s)`
-        : `Buffering original file: ${formatBytes(loaded)} (${formatBytes(speed)}/s)`,
+      label:
+        total > 0
+          ? `Buffering original file: ${formatBytes(loaded)} / ${formatBytes(total)} (${formatBytes(speed)}/s)`
+          : `Buffering original file: ${formatBytes(loaded)} (${formatBytes(speed)}/s)`,
     });
   }
 

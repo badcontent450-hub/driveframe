@@ -261,6 +261,112 @@ export async function getDriveFileMetadata(fileId, resourceKey = null) {
   return normalizeDriveFile(f, 'drive');
 }
 
+const QUALITY_TOKEN_RE =
+  /^(?:proxy|stream|web|preview|lite|compressed|review|h264|h265|hevc|prores|dnxhr|master|orig|original|raw|uhd|fhd|fullhd|hd|sd|4k|8k|2k|2160p|1440p|1080p|720p|540p|480p|360p|2160|1440|1080|720|540|480|360)+$/i;
+
+/**
+ * Strip extension & resolution/delivery/master tokens so sibling renditions
+ * (e.g. `AcidRain_FINAL_MASTER_4K.mp4` <-> `AcidRain_FINAL_MASTER_1080p.mp4`)
+ * share one canonical stem without falsely colliding with `Part_04` vs `Part_05`.
+ */
+export function normalizeVideoStem(filename) {
+  const base = String(filename || '')
+    .trim()
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .toLowerCase()
+    .replace(/[\s.\-()[\]]+/g, '_');
+
+  const tokens = base
+    .split('_')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .filter((t) => !QUALITY_TOKEN_RE.test(t));
+
+  return tokens.join('_');
+}
+
+export function getRenditionLabel(file) {
+  const h = Number(file?.height) || 0;
+  const name = String(file?.name || '');
+  if (h >= 2160 || /(?:^|[^a-z0-9])(4k|uhd)(?:[^a-z0-9]|$)|(?<!\d)2160p/i.test(name)) return '4K UHD';
+  if (h >= 1440 || /(?<!\d)1440p/i.test(name)) return '1440p QHD';
+  if (h >= 1080 || /(?<!\d)1080p|(?:^|[^a-z0-9])fhd(?:[^a-z0-9]|$)/i.test(name)) return '1080p Smooth';
+  if (h >= 720 || /(?<!\d)720p/i.test(name)) return '720p Fast';
+  if (h > 0) return `${h}p Proxy`;
+  if (/proxy/i.test(name)) return 'Proxy';
+  return 'Alt Version';
+}
+
+/**
+ * Find sibling companion renditions (e.g. 1080p / 720p / Proxy) stored inside
+ * the same Google Drive folder as `asset` so editors can toggle quality smoothly
+ * while keeping all timestamped comments & drawings attached to the primary file.
+ */
+export async function findCompanionRenditions(asset) {
+  if (!asset || asset.source !== 'drive' || !isSignedIn()) return [];
+  const parentId = Array.isArray(asset.parents) && asset.parents[0] ? asset.parents[0] : null;
+  if (!parentId) return [];
+
+  const targetStem = normalizeVideoStem(asset.name);
+  if (!targetStem || targetStem.length < 3) return [];
+
+  try {
+    const videoClause = `(mimeType contains 'video/' or fileExtension = 'mp4' or fileExtension = 'mov' or fileExtension = 'webm' or fileExtension = 'm4v')`;
+    const q = `'${escapeQueryStr(parentId)}' in parents and trashed = false and ${videoClause}`;
+    const params = new URLSearchParams({
+      q,
+      fields: `files(id,name,mimeType,size,resourceKey,videoMediaMetadata(width,height,durationMillis))`,
+      pageSize: '80',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (asset.driveId) {
+      params.set('corpora', 'drive');
+      params.set('driveId', asset.driveId);
+    }
+
+    const res = await driveFetch(`${DRIVE_API}/files?${params}`);
+    const data = await res.json();
+    const siblings = data.files || [];
+    const primaryDur = Number(asset.durationMs) || 0;
+
+    const matches = [];
+    for (const f of siblings) {
+      if (!f.id || f.id === asset.id) continue;
+      if (normalizeVideoStem(f.name) !== targetStem) continue;
+      const vm = f.videoMediaMetadata || {};
+      const dur = Number(vm.durationMillis) || 0;
+      if (primaryDur > 0 && dur > 0) {
+        const tolerance = Math.max(3500, primaryDur * 0.03);
+        if (Math.abs(primaryDur - dur) > tolerance) continue;
+      }
+      const norm = {
+        id: f.id,
+        name: f.name || 'Companion Video',
+        mimeType: f.mimeType || 'video/mp4',
+        size: Number(f.size) || 0,
+        width: Number(vm.width) || 0,
+        height: Number(vm.height) || 0,
+        durationMs: dur,
+        resourceKey: f.resourceKey || null,
+      };
+      norm.label = getRenditionLabel(norm);
+      if (norm.resourceKey) state.resourceKeys[norm.id] = norm.resourceKey;
+      matches.push(norm);
+    }
+
+    // Sort highest resolution first (e.g. 1080p Smooth above 720p Fast), smaller size tie-breaker
+    matches.sort((a, b) => {
+      if ((b.height || 0) !== (a.height || 0)) return (b.height || 0) - (a.height || 0);
+      return (a.size || 0) - (b.size || 0);
+    });
+    return matches.slice(0, 6);
+  } catch (err) {
+    console.warn('Could not probe sibling companion renditions:', err);
+    return [];
+  }
+}
+
 export async function listSharedDrives() {
   if (state.localBridgeAvailable && !isSignedIn()) {
     const r = await fetch('./api/drive/drives');

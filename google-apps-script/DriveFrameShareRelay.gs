@@ -111,6 +111,7 @@ function sanitizeReviewForGuest(data) {
     status: data.status || 'needs_review',
     updatedAt: data.updatedAt || new Date().toISOString(),
     allowPublicComments: share.allowPublicComments !== false,
+    companions: Array.isArray(data.companions) ? data.companions.slice(0, 6) : [],
     comments: Array.isArray(data.comments) ? data.comments : [],
   };
 }
