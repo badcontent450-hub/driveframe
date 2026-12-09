@@ -6,6 +6,7 @@
 import {
   state,
   on,
+  emit,
   loadSavedClientId,
   saveClientId,
   loadSavedApiKey,
@@ -20,6 +21,7 @@ import {
   isSignedIn,
   restoreSessionToken,
   signInGoogle,
+  signOutGoogle,
 } from './driveApi.js';
 import {
   initStreamEngine,
@@ -87,16 +89,58 @@ import {
 } from './shareSync.js';
 import { DEMO_ASSETS } from './demoData.js';
 
+const isSimpleAuth = Boolean(window.DRIVEFRAME_SIMPLE_AUTH);
 const companionCache = new Map();
 let closeAllPopoversFn = () => {};
 
+function formatAuthGateError(err) {
+  const raw = String(err?.message || err || '').trim();
+  const low = raw.toLowerCase();
+  if (raw === 'NO_CLIENT_ID') {
+    return 'Google Sign-In is not configured for this link yet.';
+  }
+  if (low.includes('popup_closed') || low.includes('cancelled') || low.includes('canceled') || low.includes('user_cancel')) {
+    return 'The Google sign-in window was closed before finishing. Try again whenever you’re ready.';
+  }
+  if (low.includes('popup_failed_to_open') || low.includes('popup_blocked') || low.includes('blocked')) {
+    return 'Your browser blocked the Google sign-in popup. Allow popups for this site and click Continue with Google again.';
+  }
+  if (low.includes('access_denied')) {
+    return 'Google access was denied. Approve Google Drive access to list your videos — if this app is in Testing mode, ask the owner to add your Gmail as a Test user.';
+  }
+  if (low.includes('org_internal')) {
+    return 'This Google app is restricted to accounts inside the owner’s organization.';
+  }
+  return raw || 'Could not sign in with Google. Please try again.';
+}
+
+function setAuthGateNotice(message = '') {
+  const el = document.getElementById('authGateNotice');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('hidden', !message);
+}
+
+function setAuthGateError(message = '') {
+  const el = document.getElementById('authGateError');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('hidden', !message);
+}
+
+function shouldShowAuthGate() {
+  return isSimpleAuth && !isSignedIn() && !state.localBridgeAvailable;
+}
+
 function switchView(viewName) {
-  state.view = viewName;
+  const effective = viewName === 'library' && shouldShowAuthGate() ? 'auth' : viewName;
+  state.view = effective;
   closeCardActionMenu();
   closeAllPopoversFn();
-  document.getElementById('libraryView')?.classList.toggle('hidden', viewName !== 'library');
-  document.getElementById('reviewView')?.classList.toggle('hidden', viewName !== 'review');
-  if (viewName === 'review') {
+  document.getElementById('authGateView')?.classList.toggle('hidden', effective !== 'auth');
+  document.getElementById('libraryView')?.classList.toggle('hidden', effective !== 'library');
+  document.getElementById('reviewView')?.classList.toggle('hidden', effective !== 'review');
+  if (effective === 'review') {
     requestAnimationFrame(() => syncOverlayGeometry());
   }
 }
@@ -296,6 +340,12 @@ async function openDriveFileById(
     }
 
     state.pendingDriveOpen = { fileId, resourceKey, initialTime, reviewId, shareToken, relayDeployId, apiKey, snapshotRaw };
+    if (isSimpleAuth) {
+      setAuthGateError('');
+      setAuthGateNotice('Sign in with your Google account to open this Google Drive video.');
+      switchView('auth');
+      return;
+    }
     switchView('library');
     refreshLibrary();
     openSetupModal('connect');
@@ -850,8 +900,13 @@ async function bootstrap() {
   state.clientId = loadSavedClientId();
   state.apiKey = loadSavedApiKey();
   state.shareRelayUrl = loadSavedRelayUrl();
-  const savedScopePref = localStorage.getItem(STORAGE_KEYS.includeInstallScope);
-  if (savedScopePref !== null) state.includeInstallScope = savedScopePref === '1';
+  if (isSimpleAuth) {
+    // Keep OAuth consent minimal on the direct-login link (skip Drive Marketplace install scope)
+    state.includeInstallScope = false;
+  } else {
+    const savedScopePref = localStorage.getItem(STORAGE_KEYS.includeInstallScope);
+    if (savedScopePref !== null) state.includeInstallScope = savedScopePref === '1';
+  }
 
   const launch = parseLaunchParams();
 
@@ -879,6 +934,62 @@ async function bootstrap() {
   initDragAndDrop();
   initGlobalShortcuts();
 
+  // Direct "Continue with Google" portal controls (present only on login.html)
+  const authGoogleBtn = document.getElementById('authGateGoogleBtn');
+  const authGoogleIcon = document.getElementById('authGateGoogleIcon');
+  const authSpinner = document.getElementById('authGateSpinner');
+  const authBtnLabel = document.getElementById('authGateBtnLabel');
+
+  const setAuthBusy = (busy) => {
+    if (!authGoogleBtn) return;
+    authGoogleBtn.disabled = busy;
+    authGoogleIcon?.classList.toggle('hidden', busy);
+    authSpinner?.classList.toggle('hidden', !busy);
+    if (authBtnLabel) authBtnLabel.textContent = busy ? 'Signing in…' : 'Continue with Google';
+  };
+
+  authGoogleBtn?.addEventListener('click', async () => {
+    setAuthGateError('');
+    setAuthBusy(true);
+    try {
+      await signInGoogle({ prompt: 'select_account' });
+      await syncTokenToServiceWorker();
+      setAuthGateNotice('');
+      showToast(`Signed in as ${state.user?.email || state.user?.name || 'Google Drive'}`, 'success');
+      emit('drive:connected');
+    } catch (err) {
+      setAuthGateError(formatAuthGateError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  });
+
+  document.getElementById('authGateLocalBtn')?.addEventListener('click', () => {
+    document.getElementById('localFileInput')?.click();
+  });
+
+  document.getElementById('simpleSignOutBtn')?.addEventListener('click', async () => {
+    stopPlayback({ clearCache: true });
+    releaseOverlayCanvases();
+    stopLiveSync();
+    await clearStreamCache(null).catch(() => {});
+    clearLibraryListCache();
+    companionCache.clear();
+    state.pendingDriveOpen = null;
+    state.guestMode = false;
+    state.guestSession = null;
+    state.companionRenditions = [];
+    state.activeStreamFileId = null;
+    state.asset = null;
+    state.videos = [];
+    state.folders = [];
+    setAuthGateError('');
+    setAuthGateNotice('');
+    signOutGoogle();
+    switchView('auth');
+    showToast('Signed out. Choose any Google account to sign back in.', 'info', 3000);
+  });
+
   document.getElementById('backToLibraryBtn')?.addEventListener('click', () => {
     stopPlayback({ clearCache: true });
     releaseOverlayCanvases();
@@ -890,12 +1001,18 @@ async function bootstrap() {
     state.asset = null;
     updateGuestChromeUi();
     switchView('library');
-    refreshLibrary();
+    if (state.view === 'library') {
+      refreshLibrary();
+    }
   });
 
   document.getElementById('guestSignInBtn')?.addEventListener('click', async () => {
     if (!state.clientId) {
-      openSetupModal('connect');
+      if (isSimpleAuth) {
+        showToast('Google Sign-In is not configured for this link.', 'warn', 3500);
+      } else {
+        openSetupModal('connect');
+      }
       return;
     }
     const curFile = state.asset?.id;
@@ -903,7 +1020,7 @@ async function bootstrap() {
     const curRid = state.guestSession?.reviewId || null;
     const curT = state.currentTime || 0;
     try {
-      await signInGoogle({ prompt: '' });
+      await signInGoogle({ prompt: isSimpleAuth ? 'select_account' : '' });
       await syncTokenToServiceWorker();
       if (curFile) {
         await openDriveFileById(curFile, curRk, curT, { reviewId: curRid });
@@ -923,21 +1040,39 @@ async function bootstrap() {
     updateAccountCard();
     if (!isSignedIn() && !state.localBridgeAvailable && !state.guestMode) {
       document.getElementById('sharedDrivesSection')?.classList.add('hidden');
-      refreshLibrary();
+      if (isSimpleAuth && state.asset?.source !== 'local') {
+        stopPlayback({ clearCache: true });
+        releaseOverlayCanvases();
+        stopLiveSync();
+        switchView('auth');
+      } else if (!isSimpleAuth) {
+        refreshLibrary();
+      }
     }
   });
 
   on('drive:connected', async () => {
-    await loadSharedDrivesSidebar();
     if (state.pendingDriveOpen) {
+      loadSharedDrivesSidebar();
       const p = state.pendingDriveOpen;
       await openDriveFileById(p.fileId, p.resourceKey, p.initialTime, p);
     } else if (state.guestMode && state.asset?.id) {
+      loadSharedDrivesSidebar();
       await openDriveFileById(state.asset.id, state.asset.resourceKey, state.currentTime, {
         reviewId: state.guestSession?.reviewId || null,
       });
+    } else if (state.view === 'auth') {
+      state.librarySource = 'all';
+      state.folderStack = [];
+      document.querySelectorAll('.library-nav .nav-item[data-source]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.source === 'all');
+      });
+      switchView('library');
+      await Promise.all([loadSharedDrivesSidebar(), refreshLibrary(false, { force: true })]);
     } else if (state.view === 'library') {
-      await refreshLibrary();
+      await Promise.all([loadSharedDrivesSidebar(), refreshLibrary()]);
+    } else {
+      await loadSharedDrivesSidebar();
     }
   });
 
@@ -958,7 +1093,9 @@ async function bootstrap() {
     await openAsset(launch.asset, launch.initialTime);
   } else {
     switchView('library');
-    await refreshLibrary();
+    if (state.view === 'library') {
+      await refreshLibrary();
+    }
   }
 }
 

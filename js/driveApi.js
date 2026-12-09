@@ -90,18 +90,21 @@ export async function signInGoogle({ silent = false, prompt = '' } = {}) {
         resolve(state.accessToken);
       };
 
+      const handleError = (err) => {
+        reject(new Error(err?.message || err?.type || 'Sign-in cancelled'));
+      };
+
       if (!tokenClient || cachedTokenClientKey !== clientKey) {
         cachedTokenClientKey = clientKey;
         tokenClient = oauth2.initTokenClient({
           client_id: state.clientId,
           scope: scopeStr,
           callback: handleResponse,
-          error_callback: (err) => {
-            reject(new Error(err?.message || err?.type || 'Sign-in cancelled'));
-          },
+          error_callback: handleError,
         });
       } else {
         tokenClient.callback = handleResponse;
+        tokenClient.error_callback = handleError;
       }
 
       tokenClient.requestAccessToken({

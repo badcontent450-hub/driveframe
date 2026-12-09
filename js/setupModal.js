@@ -13,10 +13,11 @@ export function getCanonicalAppUrl() {
   if (!u.pathname.endsWith('/') && !u.pathname.endsWith('.html')) {
     u.pathname += '/';
   }
-  return u.toString().replace(/index\.html$/, '');
+  return u.toString().replace(/(?:index|login)\.html$/, '');
 }
 
 export function openSetupModal(initialTab = 'connect') {
+  if (window.DRIVEFRAME_SIMPLE_AUTH) return;
   const modal = document.getElementById('setupModal');
   if (!modal) return;
   modal.classList.remove('hidden');

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DriveFrame — Sign in with Google</title>
+  <meta name="theme-color" content="#090B0E" />
+  <meta http-equiv="refresh" content="0; url=../login.html" />
+  <script>
+    (function () {
+      var target = location.pathname.endsWith('/') ? '../login.html' : './login.html';
+      location.replace(target + location.search + location.hash);
+    })();
+  </script>
+</head>
+<body style="margin:0;background:#090b0e;color:#9ba4b4;font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;">
+  <p style="font-size:13px;">Redirecting to <a href="../login.html" style="color:#f1f3f7;">DriveFrame sign in</a>…</p>
+</body>
+</html>
