@@ -92,29 +92,88 @@ export function getRenderedVideoRect() {
   };
 }
 
+const SHAPE_TOOLS = new Set(['highlighter', 'line', 'ellipse', 'rect', 'spotlight', 'pin']);
+const MAX_UNDO_STEPS = 35;
+let lastRenderedSig = '';
+let canvasHasInk = false;
+let lastNoteChipText = '';
+let lastNoteChipVisible = false;
+let cachedOverlayW = 1;
+let cachedOverlayH = 1;
+
+function cloneShapes(shapes) {
+  return typeof structuredClone === 'function' ? structuredClone(shapes) : JSON.parse(JSON.stringify(shapes));
+}
+
+export function releaseOverlayCanvases() {
+  if (annCanvas) {
+    annCanvas.width = 1;
+    annCanvas.height = 1;
+  }
+  if (guidesCanvas) {
+    guidesCanvas.width = 1;
+    guidesCanvas.height = 1;
+  }
+  canvasHasInk = false;
+  lastRenderedSig = '';
+}
+
 export function syncOverlayGeometry() {
   if (!overlayBox || !annCanvas || !guidesCanvas) return;
+  if (state.view !== 'review') return;
   const rect = getRenderedVideoRect();
   overlayBox.style.left = `${rect.left}px`;
   overlayBox.style.top = `${rect.top}px`;
   overlayBox.style.width = `${rect.width}px`;
   overlayBox.style.height = `${rect.height}px`;
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  // Cap backing-store DPR at 2 to cut GPU texture VRAM up to 36% on ultra-dense screens
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = Math.max(1, Math.round(rect.width * dpr));
   const ch = Math.max(1, Math.round(rect.height * dpr));
+  cachedOverlayW = cw;
+  cachedOverlayH = ch;
 
   if (annCanvas.width !== cw || annCanvas.height !== ch) {
     annCanvas.width = cw;
     annCanvas.height = ch;
+    canvasHasInk = false;
+    lastRenderedSig = '';
   }
-  if (guidesCanvas.width !== cw || guidesCanvas.height !== ch) {
-    guidesCanvas.width = cw;
-    guidesCanvas.height = ch;
+
+  // Keep guidesCanvas at 1x1 when guides are Off to avoid allocating an unused full-screen GPU texture
+  const hasGuides = Boolean(state.guides && state.guides !== 'none');
+  const gw = hasGuides ? cw : 1;
+  const gh = hasGuides ? ch : 1;
+  if (guidesCanvas.width !== gw || guidesCanvas.height !== gh) {
+    guidesCanvas.width = gw;
+    guidesCanvas.height = gh;
   }
 
   renderGuides();
   renderAnnotations();
+}
+
+export function syncDockCompactIndicators() {
+  const shapesBtn = document.getElementById('shapesMenuBtn');
+  if (shapesBtn) {
+    const isShape = SHAPE_TOOLS.has(state.tool);
+    shapesBtn.classList.toggle('active', isShape);
+    if (isShape) {
+      const activeToolSvg = document.querySelector(`#shapesPopover [data-tool="${state.tool}"] svg`);
+      const iconHost = document.getElementById('shapesMenuIcon');
+      if (activeToolSvg && iconHost) {
+        iconHost.innerHTML = activeToolSvg.outerHTML;
+      }
+    }
+  }
+  const inkDot = document.getElementById('inkStyleDot');
+  if (inkDot) {
+    inkDot.style.background = state.color || '#FF3B5C';
+    const px = state.strokeWidth <= 2 ? 9 : state.strokeWidth <= 4 ? 12 : state.strokeWidth <= 7 ? 15 : 17;
+    inkDot.style.width = `${px}px`;
+    inkDot.style.height = `${px}px`;
+  }
 }
 
 export function setTool(tool) {
@@ -123,6 +182,7 @@ export function setTool(tool) {
   document.querySelectorAll('#annotationDock [data-tool]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
+  syncDockCompactIndicators();
   updateCursor();
   // In Drive proxy iframe mode, only capture pointer events when user selects a drawing tool
   if (state.playbackMode === 'proxy') {
@@ -147,6 +207,7 @@ export function setColor(color) {
   document.querySelectorAll('#annotationDock .swatch-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.color.toLowerCase() === color.toLowerCase());
   });
+  syncDockCompactIndicators();
 }
 
 export function setStrokeWidth(w) {
@@ -154,18 +215,19 @@ export function setStrokeWidth(w) {
   document.querySelectorAll('#annotationDock .width-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.width) === state.strokeWidth);
   });
+  syncDockCompactIndicators();
 }
 
 function pushUndoSnapshot() {
-  state.undoStack.push(JSON.parse(JSON.stringify(state.draftShapes)));
-  if (state.undoStack.length > 60) state.undoStack.shift();
+  state.undoStack.push(cloneShapes(state.draftShapes));
+  if (state.undoStack.length > MAX_UNDO_STEPS) state.undoStack.shift();
   state.redoStack = [];
   updateDraftUi();
 }
 
 export function undoStroke() {
   if (!state.undoStack.length) return;
-  state.redoStack.push(JSON.parse(JSON.stringify(state.draftShapes)));
+  state.redoStack.push(cloneShapes(state.draftShapes));
   state.draftShapes = state.undoStack.pop();
   state.selectedShapeId = null;
   updateDraftUi();
@@ -174,7 +236,7 @@ export function undoStroke() {
 
 export function redoStroke() {
   if (!state.redoStack.length) return;
-  state.undoStack.push(JSON.parse(JSON.stringify(state.draftShapes)));
+  state.undoStack.push(cloneShapes(state.draftShapes));
   state.draftShapes = state.redoStack.pop();
   state.selectedShapeId = null;
   updateDraftUi();
@@ -285,7 +347,9 @@ function bindToolbarEvents() {
   document.getElementById('guidesSelect')?.addEventListener('change', (e) => {
     state.guides = e.target.value;
     renderGuides();
+    emit('guides:changed', state.guides);
   });
+  syncDockCompactIndicators();
 }
 
 function bindPointerEvents() {
@@ -808,39 +872,67 @@ export function getVisibleSavedComments() {
   return matched;
 }
 
-export function renderAnnotations() {
+export function renderAnnotations({ fromPlayback = false } = {}) {
   if (!annCtx || !annCanvas) return;
-  const w = annCanvas.width;
-  const h = annCanvas.height;
-  annCtx.clearRect(0, 0, w, h);
-
   const visible = getVisibleSavedComments();
-  const noteChip = document.getElementById('hudViewingNoteChip');
-  const noteText = document.getElementById('hudViewingNoteText');
+  const hasDraft = state.draftShapes.length > 0;
+  const isEmpty = !visible.length && !hasDraft && !activeShape;
 
-  if (noteChip && noteText) {
-    if (visible.length && !state.draftShapes.length) {
-      noteChip.classList.remove('hidden');
-      const first = visible[0].comment;
-      noteText.textContent =
-        visible.length === 1
-          ? `Annotation · ${first.author} @ ${formatTimecode(first.time, state.fps, 'smpte', true)}`
-          : `${visible.length} annotations visible`;
-    } else {
-      noteChip.classList.add('hidden');
+  // Update viewing-note HUD chip only when visibility or label text actually changes
+  const nextChipVisible = Boolean(visible.length && !hasDraft);
+  let nextChipText = '';
+  if (nextChipVisible) {
+    const first = visible[0].comment;
+    nextChipText =
+      visible.length === 1
+        ? `Annotation · ${first.author} @ ${formatTimecode(first.time, state.fps, 'smpte', true)}`
+        : `${visible.length} annotations visible`;
+  }
+  if (nextChipVisible !== lastNoteChipVisible || nextChipText !== lastNoteChipText) {
+    lastNoteChipVisible = nextChipVisible;
+    lastNoteChipText = nextChipText;
+    const noteChip = document.getElementById('hudViewingNoteChip');
+    const noteText = document.getElementById('hudViewingNoteText');
+    if (noteChip && noteText) {
+      noteChip.classList.toggle('hidden', !nextChipVisible);
+      if (nextChipVisible) noteText.textContent = nextChipText;
     }
   }
 
-  for (const { comment, opacity } of visible) {
-    drawShapesOnContext(annCtx, w, h, comment.annotations, null, state.draftShapes.length ? opacity * 0.35 : opacity);
+  // Zero work on empty video frames when canvas is already transparent (saves 60Hz full-frame GPU clears)
+  if (isEmpty) {
+    if (!canvasHasInk) return;
+    annCtx.clearRect(0, 0, annCanvas.width, annCanvas.height);
+    canvasHasInk = false;
+    lastRenderedSig = '';
+    return;
   }
 
-  if (state.draftShapes.length) {
+  const w = annCanvas.width;
+  const h = annCanvas.height;
+  if (fromPlayback && !activeShape && !isDrawing && !dragMoveInfo) {
+    const sig =
+      `${w}x${h}|d:${state.draftShapes.length}:${state.selectedShapeId || ''}|` +
+      visible.map((v) => `${v.comment.id}:${Math.round(v.opacity * 25)}`).join(',');
+    if (sig === lastRenderedSig) return;
+    lastRenderedSig = sig;
+  } else {
+    lastRenderedSig = '';
+  }
+
+  annCtx.clearRect(0, 0, w, h);
+
+  for (const { comment, opacity } of visible) {
+    drawShapesOnContext(annCtx, w, h, comment.annotations, null, hasDraft ? opacity * 0.35 : opacity);
+  }
+
+  if (hasDraft) {
     drawShapesOnContext(annCtx, w, h, state.draftShapes, state.selectedShapeId, 1);
   }
   if (activeShape) {
     drawShapesOnContext(annCtx, w, h, [activeShape], null, 1);
   }
+  canvasHasInk = true;
 }
 
 /* ==========================================================================
@@ -849,11 +941,23 @@ export function renderAnnotations() {
 
 export function renderGuides() {
   if (!guidesCtx || !guidesCanvas) return;
+  const mode = state.guides;
+  if (!mode || mode === 'none') {
+    if (guidesCanvas.width !== 1 || guidesCanvas.height !== 1) {
+      guidesCanvas.width = 1;
+      guidesCanvas.height = 1;
+    } else {
+      guidesCtx.clearRect(0, 0, 1, 1);
+    }
+    return;
+  }
+  if (guidesCanvas.width !== cachedOverlayW || guidesCanvas.height !== cachedOverlayH) {
+    guidesCanvas.width = cachedOverlayW;
+    guidesCanvas.height = cachedOverlayH;
+  }
   const w = guidesCanvas.width;
   const h = guidesCanvas.height;
   guidesCtx.clearRect(0, 0, w, h);
-  const mode = state.guides;
-  if (!mode || mode === 'none') return;
 
   const ctx = guidesCtx;
   ctx.save();

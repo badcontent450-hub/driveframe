@@ -143,7 +143,7 @@ export function initLibrary({ onOpenAsset, onOpenDriveFileId, onOpenLocalFile })
     btn.addEventListener('click', () => selectSource(btn.dataset.source));
   });
 
-  document.getElementById('libRefreshBtn')?.addEventListener('click', () => refreshLibrary());
+  document.getElementById('libRefreshBtn')?.addEventListener('click', () => refreshLibrary(false, { force: true }));
 
   document.getElementById('libSearchInput')?.addEventListener('input', (e) => {
     state.librarySearch = e.target.value;
@@ -318,7 +318,15 @@ export async function loadSharedDrivesSidebar() {
   }
 }
 
-export async function refreshLibrary(append = false) {
+const LIST_CACHE_TTL_MS = 45_000;
+const LIST_CACHE_MAX_ENTRIES = 12;
+const driveListCache = new Map();
+
+export function clearLibraryListCache() {
+  driveListCache.clear();
+}
+
+export async function refreshLibrary(append = false, { force = false } = {}) {
   closeCardActionMenu();
   updateAccountCard();
 
@@ -336,6 +344,7 @@ export async function refreshLibrary(append = false) {
   }
 
   if (!isSignedIn() && !state.localBridgeAvailable) {
+    driveListCache.clear();
     state.folders = [];
     state.videos = [];
     state.nextPageToken = null;
@@ -343,11 +352,24 @@ export async function refreshLibrary(append = false) {
     return;
   }
 
+  const currentFolder = state.folderStack[state.folderStack.length - 1]?.id || 'root';
+  const cacheKey = `${state.librarySource}|${currentFolder}|${state.librarySearch.trim()}|${state.librarySort}`;
+  if (!append && !force) {
+    const cached = driveListCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < LIST_CACHE_TTL_MS) {
+      state.folders = cached.folders;
+      state.videos = cached.videos;
+      state.nextPageToken = cached.nextPageToken;
+      state.libraryLoading = false;
+      renderLibraryContent();
+      return;
+    }
+  }
+
   state.libraryLoading = true;
   if (!append) renderLibraryContent();
 
   try {
-    const currentFolder = state.folderStack[state.folderStack.length - 1]?.id || 'root';
     const res = await listDriveItems({
       source: state.librarySource,
       folderId: currentFolder,
@@ -362,6 +384,17 @@ export async function refreshLibrary(append = false) {
       state.videos = res.videos;
     }
     state.nextPageToken = res.nextPageToken;
+    driveListCache.delete(cacheKey);
+    driveListCache.set(cacheKey, {
+      folders: state.folders,
+      videos: state.videos,
+      nextPageToken: state.nextPageToken,
+      at: Date.now(),
+    });
+    if (driveListCache.size > LIST_CACHE_MAX_ENTRIES) {
+      const oldestKey = driveListCache.keys().next().value;
+      if (oldestKey !== undefined) driveListCache.delete(oldestKey);
+    }
     if (state.librarySource === 'all' && !state.librarySearch) {
       const b = document.getElementById('badgeAllCount');
       if (b) b.textContent = res.nextPageToken ? `${state.videos.length}+` : String(state.videos.length);
@@ -378,16 +411,16 @@ function renderBreadcrumbs() {
   const el = document.getElementById('libraryBreadcrumbs');
   if (!el) return;
   const titles = {
-    all: 'All Google Drive Videos',
-    recent: 'Recent Videos',
+    all: 'All Videos',
+    recent: 'Recent',
     mydrive: 'My Drive',
     shared: 'Shared with me',
-    starred: 'Starred Videos',
-    reviewed: 'Reviewed Videos',
+    starred: 'Starred',
+    reviewed: 'Reviewed',
   };
 
   if (!isSignedIn() && !state.localBridgeAvailable && state.librarySource !== 'reviewed') {
-    el.innerHTML = `<span class="crumb-btn current">Interactive Demo Showcase</span><span class="spec-pill demo" style="margin-left:6px;">Connect Drive above for your files</span>`;
+    el.innerHTML = `<span class="crumb-btn current">Demo Showcase</span>`;
     return;
   }
 
@@ -806,7 +839,7 @@ function buildVideoCard(v, revMeta, isReviewedView = false) {
     <div class="video-thumb-wrap">
       ${
         v.thumbnailLink
-          ? `<img class="video-thumb" src="${esc(v.thumbnailLink)}" alt="${esc(v.name)}" loading="lazy" referrerpolicy="no-referrer" />`
+          ? `<img class="video-thumb" src="${esc(v.thumbnailLink)}" alt="${esc(v.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" />`
           : `<div class="video-thumb-fallback">
                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
                <span class="mono" style="font-size:10px;">${esc((v.mimeType || 'VIDEO').split('/')[1]?.toUpperCase() || 'MP4')}</span>
@@ -919,7 +952,7 @@ function buildVideoListRow(v, revMeta, isReviewedView = false) {
   row.innerHTML = `
     ${
       v.thumbnailLink
-        ? `<img class="list-thumb" src="${esc(v.thumbnailLink)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+        ? `<img class="list-thumb" src="${esc(v.thumbnailLink)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />`
         : `<div class="list-thumb mono" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:10px;">MP4</div>`
     }
     <div style="min-width:0;display:flex;align-items:center;gap:7px;">

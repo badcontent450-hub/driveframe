@@ -15,16 +15,23 @@ import { syncTokenToServiceWorker } from './streamEngine.js';
 import { getCanonicalAppUrl } from './setupModal.js';
 import { formatTimecode } from './timecode.js';
 
-const POLL_INTERVAL_MS = 4000;
+const POLL_STEPS_MS = [5000, 8000, 14000, 22000, 30000];
+const VISIBILITY_POLL_COOLDOWN_MS = 2500;
 const MAX_SNAPSHOT_HASH_CHARS = 28000;
 
 let pollTimer = null;
 let pollInFlight = false;
+let pollStepIdx = 0;
+let lastPollAt = 0;
 let lastDriveModTime = null;
 let cachedScriptSource = '';
 let saveReviewHandler = null;
 let buildPayloadHandler = null;
 let onRemoteMergeHandler = null;
+
+function cloneObj(val) {
+  return typeof structuredClone === 'function' ? structuredClone(val) : JSON.parse(JSON.stringify(val));
+}
 
 /* ==========================================================================
    SHARE TOKENS & STRICT GOOGLE APPS SCRIPT RELAY VALIDATION
@@ -241,14 +248,14 @@ export function mergeReviewComments(localComments = [], remoteComments = [], del
 
   for (const lc of localComments) {
     if (deletedIds.has(lc.id)) continue;
-    byId.set(lc.id, JSON.parse(JSON.stringify(lc)));
+    byId.set(lc.id, cloneObj(lc));
   }
 
   for (const rc of remoteComments) {
     if (!rc || !rc.id || deletedIds.has(rc.id)) continue;
     const existing = byId.get(rc.id);
     if (!existing) {
-      byId.set(rc.id, JSON.parse(JSON.stringify(rc)));
+      byId.set(rc.id, cloneObj(rc));
       if (!localIds.has(rc.id)) {
         newFromOthers.push({ type: 'comment', comment: rc });
       }
@@ -271,7 +278,7 @@ export function mergeReviewComments(localComments = [], remoteComments = [], del
         existing.resolved = Boolean(rc.resolved);
       }
       if (!existing.annotations?.length && rc.annotations?.length) {
-        existing.annotations = JSON.parse(JSON.stringify(rc.annotations));
+        existing.annotations = cloneObj(rc.annotations);
       }
       existing.pushedToDrive = Boolean(existing.pushedToDrive || rc.pushedToDrive);
     }
@@ -356,11 +363,34 @@ export function configureShareHandlers({ saveReviewNow, buildReviewPayload, onRe
 
 export function stopLiveSync() {
   if (pollTimer) {
-    clearInterval(pollTimer);
+    clearTimeout(pollTimer);
     pollTimer = null;
   }
   state.liveSyncActive = false;
+  pollStepIdx = 0;
   lastDriveModTime = null;
+}
+
+function scheduleNextPoll() {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  if (!state.liveSyncActive || document.visibilityState !== 'visible' || navigator.onLine === false) {
+    return;
+  }
+  const delay = POLL_STEPS_MS[Math.min(pollStepIdx, POLL_STEPS_MS.length - 1)];
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    if (!state.liveSyncActive || document.visibilityState !== 'visible' || navigator.onLine === false) return;
+    await pollOnce();
+    scheduleNextPoll();
+  }, delay);
+}
+
+export function resetLiveSyncBackoff() {
+  pollStepIdx = 0;
+  if (state.liveSyncActive) scheduleNextPoll();
 }
 
 export function startLiveSync() {
@@ -375,17 +405,16 @@ export function startLiveSync() {
   if (!isGuestRelay && !isOwnerShared) return;
 
   state.liveSyncActive = true;
-  pollTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      pollOnce();
-    }
-  }, POLL_INTERVAL_MS);
+  pollStepIdx = 0;
+  scheduleNextPoll();
 }
 
 export async function pollOnce() {
-  if (pollInFlight || !state.asset || state.view !== 'review') return;
-  if (state.syncState === 'saving') return;
+  if (pollInFlight || !state.asset || state.view !== 'review') return false;
+  if (state.syncState === 'saving' || navigator.onLine === false) return false;
   pollInFlight = true;
+  lastPollAt = Date.now();
+  let hadUpdate = false;
 
   try {
     if (state.guestMode && state.guestSession?.mode === 'relay' && state.guestSession?.relayUrl) {
@@ -400,7 +429,7 @@ export async function pollOnce() {
       if (!resp.unchanged && resp.review && state.asset?.id === gs.fileId) {
         if (resp.reviewId) gs.reviewId = resp.reviewId;
         gs.allowPublicComments = resp.review.allowPublicComments !== false;
-        applyMergedRemoteReview(resp.review);
+        hadUpdate = applyMergedRemoteReview(resp.review);
       }
     } else if (!state.guestMode && state.asset.source === 'drive' && isSignedIn() && state.driveReviewFileId) {
       const mod = await getDriveFileModifiedTime(state.driveReviewFileId);
@@ -411,22 +440,26 @@ export async function pollOnce() {
           const loaded = await loadReviewFromDrive(state.asset.id, state.driveReviewFileId);
           if (loaded?.review && state.asset?.id === loaded.review.fileId) {
             if (loaded.review.updatedAt !== state.reviewUpdatedAt) {
-              applyMergedRemoteReview(loaded.review);
+              hadUpdate = applyMergedRemoteReview(loaded.review);
             }
           }
         }
       }
     }
+    pollStepIdx = hadUpdate ? 0 : Math.min(pollStepIdx + 1, POLL_STEPS_MS.length - 1);
   } catch {
-    // Transient polling error — stay quiet and retry on next tick
+    // Transient polling error — back off gracefully instead of hammering network
+    pollStepIdx = Math.min(pollStepIdx + 1, POLL_STEPS_MS.length - 1);
   } finally {
     pollInFlight = false;
   }
+  return hadUpdate;
 }
 
 export function noteLocalSaveTimestamp(iso) {
   state.reviewUpdatedAt = iso;
   lastDriveModTime = null; // refresh mod baseline on next poll
+  resetLiveSyncBackoff();
 }
 
 function applyMergedRemoteReview(remote) {
@@ -447,7 +480,7 @@ function applyMergedRemoteReview(remote) {
 
   state.reviewUpdatedAt = remote.updatedAt || state.reviewUpdatedAt;
 
-  if (!changed) return;
+  if (!changed) return false;
 
   state.comments = merged;
   if (statusChanged) state.reviewStatus = remote.status;
@@ -465,6 +498,7 @@ function applyMergedRemoteReview(remote) {
   } else if (newFromOthers.length > 1) {
     showToast(`${newFromOthers.length} new review updates synced`, 'info', 3200);
   }
+  return true;
 }
 
 /* ==========================================================================
@@ -693,7 +727,7 @@ async function refreshGeneratedShareLink() {
   } else if (hasRelay) {
     const commentNote =
       state.shareConfig?.allowPublicComments !== false
-        ? 'can view the video, all comments & drawings, <strong>and post live comments without signing in</strong> (auto-syncs every 4s).'
+        ? 'can view the video, all comments & drawings, <strong>and post live comments without signing in</strong> (auto-syncs live).'
         : 'can view the video, all comments & drawings in <strong>read-only mode</strong> (no sign-in required).';
     setShareStatusLine(`<strong>Live Public Link Ready:</strong> Anyone with this URL ${commentNote}`, 'live');
   } else {
@@ -869,10 +903,32 @@ export function initShareModal() {
     showToast('Saved restricted API key! New share links stream directly via Turbo <video> for guests.', 'success', 4200);
   });
 
-  // Immediately re-sync when user switches back to this browser tab
+  // Pause live polling while hidden or offline; resume immediately on return (with short cooldown)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.liveSyncActive) {
-      pollOnce();
+    if (!state.liveSyncActive) return;
+    if (document.visibilityState === 'visible') {
+      pollStepIdx = 0;
+      if (Date.now() - lastPollAt >= VISIBILITY_POLL_COOLDOWN_MS) {
+        pollOnce().finally(() => scheduleNextPoll());
+      } else {
+        scheduleNextPoll();
+      }
+    } else if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  });
+
+  window.addEventListener('online', () => {
+    if (!state.liveSyncActive || document.visibilityState !== 'visible') return;
+    pollStepIdx = 0;
+    pollOnce().finally(() => scheduleNextPoll());
+  });
+
+  window.addEventListener('offline', () => {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
     }
   });
 }

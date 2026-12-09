@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   reviewPrefix: 'driveframe_review_v1_',
   reviewIndex: 'driveframe_review_index_v1',
   recentLocal: 'driveframe_recent_assets_v1',
+  streamProfile: 'driveframe_stream_profile_v1',
 };
 
 export const TAG_META = {
@@ -29,6 +30,7 @@ export const state = {
   // Backend mode detected automatically ('spa' for GitHub Pages/static, 'local-bridge' if server.mjs --gdrive-cli)
   localBridgeAvailable: false,
   swReady: false,
+  streamProfile: 'balanced', // 'eco' | 'balanced' | 'turbo'
 
   // Google Auth state
   clientId: '',

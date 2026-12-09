@@ -44,37 +44,37 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 19.5h20L12 2z"/><path d="M7.5 19.5L14.8 7"/><path d="M16.5 19.5L9.2 7"/></svg>
               <span>Connect Google Drive</span>
             </button>
-            <button id="navOpenLocalBtn" class="btn btn-secondary" style="width:100%;">
+            <button id="navOpenLocalBtn" class="btn btn-subtle" style="width:100%;" title="Open a video from disk or Google Drive for Desktop (G:\My Drive)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span>Open Local / G:\ File</span>
+              <span>Open Local File</span>
             </button>
           </div>
 
           <nav class="nav-section" aria-label="Video Sources">
             <div class="nav-section-label">Library</div>
             <button class="nav-item active" data-source="all" id="navSourceAll">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
               <span>All Videos</span>
               <span class="nav-item-badge" id="badgeAllCount">–</span>
             </button>
             <button class="nav-item" data-source="recent" id="navSourceRecent">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
               <span>Recent</span>
             </button>
             <button class="nav-item" data-source="mydrive" id="navSourceMyDrive">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              <span>My Drive Folders</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Folders</span>
             </button>
             <button class="nav-item" data-source="shared" id="navSourceShared">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               <span>Shared with me</span>
             </button>
             <button class="nav-item" data-source="starred" id="navSourceStarred">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
               <span>Starred</span>
             </button>
             <button class="nav-item" data-source="reviewed" id="navSourceReviewed">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
               <span>Reviewed</span>
               <span class="nav-item-badge" id="badgeReviewedCount">0</span>
             </button>
@@ -86,14 +86,14 @@
           </div>
 
           <div class="nav-section">
-            <div class="nav-section-label">Integration</div>
+            <div class="nav-section-label">Shortcuts</div>
             <button id="navOpenWithSetupBtn" class="nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              <span>"Open with" Setup</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>“Open with” Setup</span>
             </button>
             <button id="navDemoStudioBtn" class="nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              <span>Interactive Demo Reel</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Demo Reel</span>
             </button>
           </div>
 
@@ -102,10 +102,10 @@
               <div class="avatar" id="accountAvatar">DF</div>
               <div class="account-meta">
                 <div class="account-name" id="accountName">Not connected</div>
-                <div class="account-sub" id="accountSub">Direct original stream</div>
+                <div class="account-sub" id="accountSub">Direct stream</div>
               </div>
               <button id="accountSettingsBtn" class="btn-icon btn-icon-sm" title="Google Drive Connection Settings" aria-label="Settings">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
               </button>
             </div>
           </div>
@@ -114,22 +114,21 @@
         <main class="library-main">
           <header class="library-topbar">
             <form id="pasteUrlForm" class="library-paste-bar">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" style="color:var(--text-muted);flex-shrink:0"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-              <input id="pasteUrlInput" type="text" placeholder="Paste any Google Drive video link or File ID to open directly…" aria-label="Paste Google Drive link" />
-              <button type="submit" class="btn btn-secondary btn-sm" id="pasteUrlSubmitBtn">Open</button>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted);flex-shrink:0"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <input id="pasteUrlInput" type="text" placeholder="Paste a Google Drive link or File ID…" aria-label="Paste Google Drive link" />
+              <button type="submit" class="btn btn-ghost btn-sm paste-open-btn" id="pasteUrlSubmitBtn">Open</button>
             </form>
 
             <div class="library-topbar-right">
-              <span id="swStatusPill" class="spec-pill" title="Service Worker Direct Byte-Range Engine">
+              <button type="button" id="swStatusPill" class="spec-pill resource-trigger-pill" aria-haspopup="dialog" aria-expanded="false" title="Stream & Memory profile — click to adjust or clear cache">
                 <span class="status-dot"></span>
-                <span>4K Stream Engine</span>
-              </span>
-              <button id="libRefreshBtn" class="btn-icon" title="Refresh Drive Library" aria-label="Refresh">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span>Balanced</span>
               </button>
-              <button id="libSetupBtn" class="btn btn-secondary">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-                <span>Setup &amp; Open With</span>
+              <button id="libRefreshBtn" class="btn-icon" title="Refresh Drive Library" aria-label="Refresh">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              </button>
+              <button id="libSetupBtn" class="btn btn-subtle btn-sm" title="Google Drive & Open With Setup">
+                <span>Setup</span>
               </button>
             </div>
           </header>
@@ -137,38 +136,40 @@
           <div class="library-scroll">
             <div id="libraryHeroBanner" class="library-hero-banner">
               <div class="hero-copy">
-                <h1>Review Google Drive videos in original 4K &amp; 1080p</h1>
-                <p>Stream directly from your Drive using byte-range requests with zero re-uploading or compression. Pause on any frame, draw annotations, sync feedback back to Drive, or launch from Drive’s <strong>Open with</strong> menu.</p>
+                <h1>Direct video review, right from Drive</h1>
+                <p>Play originals without re-uploading, sketch frame-accurate notes, and share one live link with clients.</p>
               </div>
               <div class="hero-actions">
                 <button id="heroConnectBtn" class="btn btn-primary btn-lg">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 19.5h20L12 2z"/></svg>
-                  <span>Connect Google Drive</span>
+                  <span>Connect Drive</span>
                 </button>
-                <button id="heroDemoBtn" class="btn btn-amber btn-lg">
-                  <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                  <span>Launch Demo Studio</span>
+                <button id="heroDemoBtn" class="btn btn-secondary btn-lg">
+                  <svg viewBox="0 0 24 24" fill="currentColor" style="width:12px;height:12px;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  <span>Try Demo</span>
                 </button>
-                <button id="heroLocalBtn" class="btn btn-secondary btn-lg">Drop / Open Local Video</button>
+                <button id="heroLocalBtn" class="btn btn-ghost btn-lg">Open Local</button>
               </div>
             </div>
 
             <div class="library-controls-row">
               <div id="libraryBreadcrumbs" class="breadcrumbs" aria-label="Folder breadcrumbs"></div>
               <div class="library-filters">
-                <input id="libSearchInput" class="input" type="search" placeholder="Search videos…" style="width:190px;" aria-label="Search videos" />
-                <select id="libResFilter" class="select-compact" aria-label="Filter resolution">
-                  <option value="all">All Resolutions</option>
-                  <option value="4k">4K UHD (≥2160p)</option>
-                  <option value="1080p">1080p Full HD</option>
-                  <option value="vertical">Vertical (9:16)</option>
+                <div class="search-field">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                  <input id="libSearchInput" class="input" type="search" placeholder="Search…" aria-label="Search videos" />
+                </div>
+                <select id="libResFilter" class="select-ghost" aria-label="Filter resolution">
+                  <option value="all">All Sizes</option>
+                  <option value="4k">4K UHD</option>
+                  <option value="1080p">1080p HD</option>
+                  <option value="vertical">Vertical 9:16</option>
                 </select>
-                <select id="libSortSelect" class="select-compact" aria-label="Sort videos">
-                  <option value="modified">Newest Modified</option>
-                  <option value="name">Name (A–Z)</option>
-                  <option value="size">Largest First</option>
+                <select id="libSortSelect" class="select-ghost" aria-label="Sort videos">
+                  <option value="modified">Newest</option>
+                  <option value="name">Name A–Z</option>
+                  <option value="size">Largest</option>
                 </select>
-                <div class="zoom-hud" role="group" aria-label="View mode">
+                <div class="segmented-ctrl" role="group" aria-label="View mode">
                   <button id="viewGridBtn" class="active" title="Grid view">Grid</button>
                   <button id="viewListBtn" title="List view">List</button>
                 </div>
@@ -187,19 +188,16 @@
     <section id="reviewView" class="view hidden" aria-label="Video Review Studio">
       <header class="review-topbar">
         <div class="topbar-left">
-          <button id="backToLibraryBtn" class="btn btn-ghost btn-sm" title="Back to Google Drive Library">
+          <button id="backToLibraryBtn" class="btn btn-ghost btn-sm back-btn" title="Back to Library">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
             <span class="hide-sm">Library</span>
           </button>
           <div class="topbar-divider"></div>
-          <div class="brand-lockup hide-md">
-            <img src="./assets/icon-64.png" alt="DriveFrame" style="width:20px;height:20px;" />
-          </div>
           <div class="asset-title-group">
             <span id="reviewAssetTitle" class="asset-title" title="">Untitled.mp4</span>
             <select id="reviewVersionSelect" class="select-compact version-topbar-select hidden" title="Switch video version (V1 / V2 / …)" aria-label="Video version stack"></select>
             <span id="reviewResPill" class="spec-pill fhd">1080p</span>
-            <span id="reviewStreamPill" class="spec-pill hide-md">Direct Original</span>
+            <button type="button" id="reviewStreamPill" class="spec-pill hide-md resource-trigger-pill" aria-haspopup="dialog" aria-expanded="false" title="Click to change stream memory profile or clear cache">Original · Balanced</button>
           </div>
         </div>
 
@@ -211,13 +209,13 @@
             <option value="approved">Approved</option>
           </select>
 
-          <button id="syncStatusBtn" class="spec-pill synced hide-sm" title="Sync review JSON to Google Drive (DriveFrame_Reviews folder)">
+          <button id="syncStatusBtn" class="sync-indicator hide-sm" title="Click to sync review JSON with Google Drive">
             <span class="status-dot"></span>
-            <span id="syncStatusText">Local Saved</span>
+            <span id="syncStatusText">Saved</span>
           </button>
 
-          <button id="guestSignInBtn" class="btn btn-ghost btn-sm hidden" title="Optional: sign in with Google for raw 4K direct byte-range stream">
-            <span>Sign in (4K)</span>
+          <button id="guestSignInBtn" class="btn btn-ghost btn-sm hidden" title="Optional: sign in with Google for raw 4K direct stream">
+            <span>Sign in</span>
           </button>
 
           <button id="shareLinkBtn" class="btn btn-primary btn-sm" title="Share unique public review link with all comments & drawings">
@@ -226,7 +224,7 @@
           </button>
 
           <div class="menu-anchor">
-            <button id="exportMenuBtn" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="false">
+            <button id="exportMenuBtn" class="btn btn-subtle btn-sm" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span class="hide-sm">Export</span>
             </button>
@@ -273,78 +271,110 @@
             </div>
           </div>
 
-          <button id="openInDriveBtn" class="btn-icon hidden" title="View file in Google Drive" aria-label="View in Drive">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </button>
+          <div class="menu-anchor">
+            <button id="reviewMoreMenuBtn" class="btn-icon" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+            </button>
+            <div id="reviewMoreDropdown" class="dropdown-menu hidden" role="menu">
+              <button class="dropdown-item hidden" id="openInDriveBtn" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                <span>Open in Google Drive</span>
+              </button>
+              <button class="dropdown-item" id="reviewResourceBtn" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <span>Stream &amp; Memory…</span>
+              </button>
+              <button class="dropdown-item" id="reviewSetupBtn" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>Drive &amp; Open With Setup</span>
+              </button>
+              <div class="dropdown-sep"></div>
+              <button class="dropdown-item" id="shortcutsBtn" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span>Keyboard Shortcuts</span>
+                <small>?</small>
+              </button>
+            </div>
+          </div>
 
-          <button id="reviewSetupBtn" class="btn-icon" title="Google Drive & Open With Setup" aria-label="Drive Settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-
-          <button id="toggleSidebarBtn" class="btn-icon active" title="Toggle Feedback Panel (\)" aria-label="Toggle Feedback Panel">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+          <button id="toggleSidebarBtn" class="btn-icon active" title="Toggle Comments Panel (\)" aria-label="Toggle Comments Panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
           </button>
         </div>
       </header>
 
       <div id="reviewWorkspace" class="review-workspace">
-        <!-- LEFT / CENTER: MONITOR + FLOATING ANNOTATION DOCK + TIMELINE -->
+        <!-- LEFT / CENTER: MONITOR + SLIM FLOATING ANNOTATION PILL + TIMELINE -->
         <div class="review-stage-col">
           <div id="viewportStage" class="viewport-stage">
-            <!-- Top Overlay HUD -->
+            <!-- Quiet Top Overlay HUD (softens softly while playing) -->
             <div class="viewport-hud-top">
               <div class="viewport-hud-group">
                 <div id="hudFrameChip" class="hud-chip mono">
                   <span>F0</span>
-                  <span style="color:var(--text-muted)">·</span>
+                  <span style="opacity:0.4">·</span>
                   <span id="hudResText">—</span>
                 </div>
-                <div id="hudBufferChip" class="hud-chip mono hidden" title="Estimated stream bitrate &amp; seconds buffered ahead">
+                <button type="button" id="hudBufferChip" class="hud-chip mono hidden resource-trigger-pill" aria-haspopup="dialog" aria-expanded="false" title="Stream bitrate &amp; buffer ahead — click to adjust memory">
                   <span class="buf-dot"></span>
                   <span id="hudBufferText">—</span>
-                </div>
+                </button>
                 <div id="hudDrawingChip" class="hud-chip drawing-live hidden">
                   <span class="status-dot"></span>
                   <span id="hudDrawingText">Drawing on frame</span>
                 </div>
-                <div id="hudViewingNoteChip" class="hud-chip hidden" style="color:var(--accent-hover);border-color:rgba(47,155,255,0.38);">
+                <div id="hudViewingNoteChip" class="hud-chip viewing-note hidden">
                   <span id="hudViewingNoteText">Viewing annotation</span>
-                  <button id="hudClearViewBtn" style="font-size:11px;color:var(--text-secondary);margin-left:3px;" title="Hide">✕</button>
+                  <button id="hudClearViewBtn" style="font-size:11px;color:var(--text-secondary);margin-left:3px;" title="Hide annotation">✕</button>
                 </div>
               </div>
 
               <div class="viewport-hud-group">
-                <select id="guidesSelect" class="select-compact" title="Safe-Zone & Aspect Guides" aria-label="Aspect Guides">
-                  <option value="none">Guides: Off</option>
-                  <option value="thirds">Rule of Thirds</option>
-                  <option value="safe">Action / Title Safe</option>
-                  <option value="crop_9_16">9:16 Vertical Crop</option>
-                  <option value="crop_4_5">4:5 Social Crop</option>
-                  <option value="crop_1_1">1:1 Square Crop</option>
-                  <option value="crosshair">Center Crosshair</option>
-                </select>
-                <div class="zoom-hud" role="group" aria-label="Video Zoom">
-                  <button data-zoom="fit" class="active" title="Fit to viewport (0)">Fit</button>
-                  <button data-zoom="1" title="100% scale (1)">100%</button>
-                  <button data-zoom="2" title="200% zoom (2)">200%</button>
-                  <button data-zoom="4" title="400% pixel inspection (4)">400%</button>
-                </div>
-                <select id="playbackModeSelect" class="select-compact hidden" title="Stream quality source" aria-label="Stream source">
-                  <option value="direct">Original (Direct Turbo)</option>
+                <select id="playbackModeSelect" class="hud-select hidden" title="Stream quality source" aria-label="Stream source">
+                  <option value="direct">Original · Balanced</option>
                   <option value="blob">Original (Buffer in RAM)</option>
                   <option value="proxy">Drive Adaptive (Preview)</option>
                 </select>
+                <div class="menu-anchor">
+                  <button type="button" id="viewportViewMenuBtn" class="hud-chip hud-menu-btn" aria-haspopup="dialog" aria-expanded="false" title="Zoom level &amp; aspect guides">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                    <span id="viewportViewBtnLabel" class="mono">Fit</span>
+                  </button>
+                  <div id="viewportViewPopover" class="studio-popover popover-top-right hidden" role="dialog" aria-label="Viewport zoom and guides">
+                    <div class="popover-section">
+                      <div class="popover-label">Zoom</div>
+                      <div class="zoom-hud" role="group" aria-label="Video Zoom">
+                        <button data-zoom="fit" class="active" title="Fit to viewport (0)">Fit</button>
+                        <button data-zoom="1" title="100% scale (1)">100%</button>
+                        <button data-zoom="2" title="200% zoom (2)">200%</button>
+                        <button data-zoom="4" title="400% pixel inspection (4)">400%</button>
+                      </div>
+                    </div>
+                    <div class="popover-section">
+                      <label class="popover-label" for="guidesSelect">Aspect &amp; Safe Guides</label>
+                      <select id="guidesSelect" class="select" style="width:100%;" aria-label="Aspect Guides">
+                        <option value="none">Off</option>
+                        <option value="thirds">Rule of Thirds</option>
+                        <option value="safe">Action / Title Safe</option>
+                        <option value="crop_9_16">9:16 Vertical Crop</option>
+                        <option value="crop_4_5">4:5 Social Crop</option>
+                        <option value="crop_1_1">1:1 Square Crop</option>
+                        <option value="crosshair">Center Crosshair</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
             <!-- Transformed Video + Mathematically Locked Canvas -->
             <div id="viewportTransform" class="viewport-transform-layer">
-              <video id="videoEl" playsinline preload="auto"></video>
+              <video id="videoEl" playsinline preload="metadata"></video>
               <canvas id="demoCanvas" class="hidden"></canvas>
               <iframe id="proxyFrame" class="hidden" allow="autoplay; fullscreen" title="Google Drive Video Preview"></iframe>
               <div id="overlayBox" class="overlay-box">
                 <div id="demoStage" class="demo-stage hidden">
-                  <img id="demoImgA" alt="Demo video frame" decoding="sync" />
+                  <img id="demoImgA" alt="" decoding="sync" />
                   <img id="demoImgB" alt="" decoding="sync" style="opacity:0;" />
                   <div class="demo-stage-vignette"></div>
                   <div id="demoSlate" class="demo-stage-slate"></div>
@@ -367,88 +397,107 @@
             <!-- Stream Loading / Error / Auth State Overlay -->
             <div id="viewportStateOverlay" class="viewport-state-overlay hidden">
               <div id="vpSpinner" class="spinner"></div>
-              <div id="vpStateTitle" style="font-size:14px;font-weight:600;">Connecting to Google Drive stream…</div>
-              <div id="vpStateSub" style="font-size:12px;color:var(--text-secondary);max-width:420px;">Opening direct original-quality byte-range stream.</div>
+              <div id="vpStateTitle" style="font-size:14px;font-weight:600;">Connecting to Google Drive…</div>
+              <div id="vpStateSub" style="font-size:12px;color:var(--text-secondary);max-width:420px;line-height:1.5;">Opening direct byte-range stream.</div>
               <div id="vpProgressWrap" class="progress-bar-wrap hidden">
                 <div id="vpProgressFill" class="progress-bar-fill"></div>
               </div>
-              <div id="vpStateActions" style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;justify-content:center;"></div>
+              <div id="vpStateActions" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;justify-content:center;"></div>
             </div>
 
-            <!-- FLOATING ANNOTATION TOOLBAR -->
+            <!-- COMPACT FLOATING ANNOTATION PILL (all 11 tools, 6 inks & 4 widths via crisp popovers) -->
             <div id="annotationDock" class="annotation-dock" role="toolbar" aria-label="Video Annotation Tools">
-              <button class="tool-btn active" data-tool="cursor" id="toolCursor" title="Play / Select / Move Annotation (V)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6.5 1.8L9 20.5 5 3z"/></svg>
+              <button class="tool-btn active" data-tool="cursor" id="toolCursor" title="Play / Select / Move (V)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6.5 1.8L9 20.5 5 3z"/></svg>
               </button>
-              <button class="tool-btn" data-tool="pencil" id="toolPencil" title="Freehand Pencil (B)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              <button class="tool-btn" data-tool="pencil" id="toolPencil" title="Pencil (B)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
               </button>
-              <button class="tool-btn" data-tool="highlighter" id="toolHighlighter" title="Area Highlighter (H)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+              <button class="tool-btn" data-tool="arrow" id="toolArrow" title="Arrow (A)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>
               </button>
-              <button class="tool-btn" data-tool="arrow" id="toolArrow" title="Arrow Pointer (A)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>
+
+              <!-- Grouped Shapes & Callout Tools Popover -->
+              <div class="dock-anchor">
+                <button type="button" class="tool-btn tool-btn-caret" id="shapesMenuBtn" aria-haspopup="menu" aria-expanded="false" title="Shapes &amp; Markers (H, N, G, R, S, X)">
+                  <span id="shapesMenuIcon" class="dock-icon-slot">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/></svg>
+                  </span>
+                  <svg class="mini-caret" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5L5 1.5L8 4.5"/></svg>
+                </button>
+                <div id="shapesPopover" class="studio-popover dock-popover hidden" role="menu" aria-label="More drawing tools">
+                  <button class="tool-btn" data-tool="rect" id="toolRect" title="Rectangle / Square (R)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg>
+                  </button>
+                  <button class="tool-btn" data-tool="ellipse" id="toolEllipse" title="Circle / Ellipse (G)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.5"/></svg>
+                  </button>
+                  <button class="tool-btn" data-tool="line" id="toolLine" title="Straight Line (N)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round"><line x1="5" y1="19" x2="19" y2="5"/></svg>
+                  </button>
+                  <button class="tool-btn" data-tool="highlighter" id="toolHighlighter" title="Highlighter (H)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+                  </button>
+                  <button class="tool-btn" data-tool="spotlight" id="toolSpotlight" title="Spotlight Region (S)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" fill-opacity="0.22"/></svg>
+                  </button>
+                  <button class="tool-btn" data-tool="pin" id="toolPin" title="Numbered Marker Pin (X)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><line x1="9.5" y1="8" x2="14.5" y2="13"/><line x1="14.5" y1="8" x2="9.5" y2="13"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <button class="tool-btn" data-tool="text" id="toolText" title="Text Callout (T)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
               </button>
-              <button class="tool-btn" data-tool="line" id="toolLine" title="Straight Line (N)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="19" x2="19" y2="5"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="ellipse" id="toolEllipse" title="Circle / Ellipse — Hold Shift for circle (G)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="rect" id="toolRect" title="Rectangle / Square — Hold Shift for square (R)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="spotlight" id="toolSpotlight" title="Spotlight Highlight Region (S)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" fill-opacity="0.22"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="pin" id="toolPin" title="Numbered Mistake Marker Pin (X)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><line x1="9.5" y1="8" x2="14.5" y2="13"/><line x1="14.5" y1="8" x2="9.5" y2="13"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="text" id="toolText" title="Text Callout Badge (T)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-              </button>
-              <button class="tool-btn" data-tool="eraser" id="toolEraser" title="Eraser — Click any stroke to remove (E)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8l9.6-9.6c.8-.8 2-.8 2.8 0l5.6 5.6c.8.8.8 2 0 2.8L13 20"/><path d="M6.5 11.5l6 6"/></svg>
+              <button class="tool-btn" data-tool="eraser" id="toolEraser" title="Eraser (E)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8l9.6-9.6c.8-.8 2-.8 2.8 0l5.6 5.6c.8.8.8 2 0 2.8L13 20"/><path d="M6.5 11.5l6 6"/></svg>
               </button>
 
               <div class="dock-sep"></div>
 
-              <!-- Broadcast Ink Colors (No purple!) -->
-              <div class="swatch-group" role="group" aria-label="Annotation color">
-                <button class="swatch-btn active" data-color="#FF3B5C" style="background:#FF3B5C" title="Signal Red (Mistake)"></button>
-                <button class="swatch-btn" data-color="#FFB800" style="background:#FFB800" title="Tungsten Amber"></button>
-                <button class="swatch-btn" data-color="#00D4FF" style="background:#00D4FF" title="Electric Cyan"></button>
-                <button class="swatch-btn" data-color="#22E58B" style="background:#22E58B" title="Mint Green (Approved)"></button>
-                <button class="swatch-btn" data-color="#FF6B2B" style="background:#FF6B2B" title="Coral Orange"></button>
-                <button class="swatch-btn" data-color="#FFFFFF" style="background:#FFFFFF" title="Pure White"></button>
+              <!-- Unified Color & Stroke Weight Trigger -->
+              <div class="dock-anchor">
+                <button type="button" class="tool-btn ink-trigger-btn" id="inkStyleBtn" aria-haspopup="dialog" aria-expanded="false" title="Ink color &amp; stroke thickness">
+                  <span id="inkStyleDot" class="ink-trigger-dot" style="background:#FF3B5C;width:12px;height:12px;"></span>
+                </button>
+                <div id="inkStylePopover" class="studio-popover dock-popover dock-popover-col hidden" role="dialog" aria-label="Ink color and width">
+                  <div class="swatch-group" role="group" aria-label="Annotation color">
+                    <button class="swatch-btn active" data-color="#FF3B5C" style="background:#FF3B5C" title="Signal Red"></button>
+                    <button class="swatch-btn" data-color="#FFB800" style="background:#FFB800" title="Tungsten Amber"></button>
+                    <button class="swatch-btn" data-color="#00D4FF" style="background:#00D4FF" title="Electric Cyan"></button>
+                    <button class="swatch-btn" data-color="#22E58B" style="background:#22E58B" title="Mint Green"></button>
+                    <button class="swatch-btn" data-color="#FF6B2B" style="background:#FF6B2B" title="Coral Orange"></button>
+                    <button class="swatch-btn" data-color="#FFFFFF" style="background:#FFFFFF" title="Pure White"></button>
+                  </div>
+                  <div class="width-group" role="group" aria-label="Stroke width">
+                    <button class="width-btn" data-width="2" title="Thin"><span class="width-dot" style="width:4px;height:4px;"></span></button>
+                    <button class="width-btn active" data-width="4" title="Medium"><span class="width-dot" style="width:6px;height:6px;"></span></button>
+                    <button class="width-btn" data-width="7" title="Bold"><span class="width-dot" style="width:9px;height:9px;"></span></button>
+                    <button class="width-btn" data-width="11" title="Heavy"><span class="width-dot" style="width:12px;height:12px;"></span></button>
+                  </div>
+                </div>
               </div>
 
               <div class="dock-sep"></div>
 
-              <!-- Stroke Widths -->
-              <div style="display:flex;align-items:center;gap:1px;" role="group" aria-label="Stroke width">
-                <button class="width-btn" data-width="2" title="Thin stroke"><span class="width-dot" style="width:4px;height:4px;"></span></button>
-                <button class="width-btn active" data-width="4" title="Medium stroke"><span class="width-dot" style="width:6px;height:6px;"></span></button>
-                <button class="width-btn" data-width="7" title="Bold stroke"><span class="width-dot" style="width:9px;height:9px;"></span></button>
-                <button class="width-btn" data-width="11" title="Heavy stroke"><span class="width-dot" style="width:12px;height:12px;"></span></button>
-              </div>
+              <button class="tool-btn" id="undoDrawBtn" title="Undo (Ctrl+Z)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button class="tool-btn" id="redoDrawBtn" title="Redo (Ctrl+Y)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              </button>
+              <button class="tool-btn" id="clearDrawBtn" title="Clear draft strokes" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+              </button>
 
               <div class="dock-sep"></div>
 
-              <button class="tool-btn" id="undoDrawBtn" title="Undo stroke (Ctrl+Z)" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              <button class="tool-btn" id="snapPngQuickBtn" title="Save annotated frame PNG">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               </button>
-              <button class="tool-btn" id="redoDrawBtn" title="Redo stroke (Ctrl+Y)" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-              </button>
-              <button class="tool-btn" id="clearDrawBtn" title="Clear draft strokes on this frame" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-              </button>
-              <button class="tool-btn" id="snapPngQuickBtn" title="Save annotated frame as full-res PNG">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              </button>
-              <button class="tool-btn active-amber" id="toggleAutoAnnBtn" title="Auto-show saved annotations when playhead passes their timestamp">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <button class="tool-btn active-amber" id="toggleAutoAnnBtn" title="Show saved annotations during playback">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
@@ -475,21 +524,21 @@
 
             <div class="transport-controls">
               <div class="transport-group">
-                <button id="stepBack10Btn" class="btn-icon btn-icon-sm native-ctrl" title="Back 10 frames (Shift+←)" aria-label="Back 10 frames">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>
+                <button id="stepBack10Btn" class="btn-icon btn-icon-sm quiet-ctrl native-ctrl hide-md" title="Back 10 frames (Shift+←)" aria-label="Back 10 frames">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>
                 </button>
                 <button id="stepBack1Btn" class="btn-icon btn-icon-sm native-ctrl" title="Previous frame (← or ,)" aria-label="Previous frame">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="5" x2="6" y2="19"/><polygon points="18 5 8 12 18 19 18 5"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="5" x2="6" y2="19"/><polygon points="18 5 8 12 18 19 18 5"/></svg>
                 </button>
                 <button id="playPauseBtn" class="btn-play native-ctrl" title="Play / Pause (Space or K)" aria-label="Play or Pause">
-                  <svg id="playIcon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  <svg id="playIcon" viewBox="0 0 24 24"><polygon points="6.5 4 20 12 6.5 20 6.5 4"/></svg>
                   <svg id="pauseIcon" class="hidden" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                 </button>
                 <button id="stepFwd1Btn" class="btn-icon btn-icon-sm native-ctrl" title="Next frame (→ or .)" aria-label="Next frame">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 5 16 12 6 19 6 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 5 16 12 6 19 6 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>
                 </button>
-                <button id="stepFwd10Btn" class="btn-icon btn-icon-sm native-ctrl" title="Forward 10 frames (Shift+→)" aria-label="Forward 10 frames">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>
+                <button id="stepFwd10Btn" class="btn-icon btn-icon-sm quiet-ctrl native-ctrl hide-md" title="Forward 10 frames (Shift+→)" aria-label="Forward 10 frames">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>
                 </button>
                 <div id="proxyTransportHint" class="proxy-transport-hint hidden">
                   <button type="button" id="proxyPlayHintBtn" class="proxy-hint-btn" title="Google Drive embed restricts external Play/Pause — click inside the video player above">
@@ -500,23 +549,22 @@
                     Full Controls
                   </button>
                 </div>
-                <div class="topbar-divider" style="margin:0 4px;"></div>
-                <button id="prevCommentBtn" class="btn-icon btn-icon-sm hide-sm" title="Previous Comment ([)" aria-label="Previous comment">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                <span class="transport-gap"></span>
+                <button id="prevCommentBtn" class="btn-icon btn-icon-sm quiet-ctrl hide-sm" title="Previous comment ([)" aria-label="Previous comment">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
                 </button>
-                <button id="nextCommentBtn" class="btn-icon btn-icon-sm hide-sm" title="Next Comment (])" aria-label="Next comment">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                <button id="nextCommentBtn" class="btn-icon btn-icon-sm quiet-ctrl hide-sm" title="Next comment (])" aria-label="Next comment">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
                 </button>
-                <div class="topbar-divider hide-sm native-ctrl" style="margin:0 4px;"></div>
-                <button id="setInBtn" class="btn btn-ghost btn-sm mono hide-md native-ctrl" title="Set In point (I)" style="font-size:11px;padding:0 6px;">I</button>
-                <button id="setOutBtn" class="btn btn-ghost btn-sm mono hide-md native-ctrl" title="Set Out point (O)" style="font-size:11px;padding:0 6px;">O</button>
-                <button id="loopToggleBtn" class="btn-icon btn-icon-sm hide-sm native-ctrl" title="Loop playback / In–Out range (P)" aria-label="Toggle Loop">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                <button id="setInBtn" class="btn btn-ghost btn-sm mono quiet-ctrl hide-md native-ctrl" title="Set In point (I)" style="font-size:11px;padding:0 6px;">I</button>
+                <button id="setOutBtn" class="btn btn-ghost btn-sm mono quiet-ctrl hide-md native-ctrl" title="Set Out point (O)" style="font-size:11px;padding:0 6px;">O</button>
+                <button id="loopToggleBtn" class="btn-icon btn-icon-sm quiet-ctrl hide-sm native-ctrl" title="Loop playback / In–Out range (P)" aria-label="Toggle Loop">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                 </button>
               </div>
 
               <div class="transport-group-center">
-                <button id="timecodeBtn" class="timecode-display" title="Click to cycle format: SMPTE Timecode / Frame # / Seconds">
+                <button id="timecodeBtn" class="timecode-display" title="Click to switch format: Timecode / Frames / Seconds">
                   <span id="tcCurrent" class="tc-current">00:00:00:00</span>
                   <span class="tc-sep">/</span>
                   <span id="tcTotal" class="tc-total">00:00:00:00</span>
@@ -524,18 +572,7 @@
               </div>
 
               <div class="transport-group">
-                <select id="fpsSelect" class="select-compact hide-sm" title="Timeline Frame Rate (FPS)" aria-label="Frame rate">
-                  <option value="23.976">23.976 fps</option>
-                  <option value="24" selected>24 fps</option>
-                  <option value="25">25 fps</option>
-                  <option value="29.97">29.97 fps</option>
-                  <option value="30">30 fps</option>
-                  <option value="48">48 fps</option>
-                  <option value="50">50 fps</option>
-                  <option value="59.94">59.94 fps</option>
-                  <option value="60">60 fps</option>
-                </select>
-                <select id="speedSelect" class="select-compact native-ctrl" title="Playback Speed (J/K/L shuttle)" aria-label="Playback speed">
+                <select id="speedSelect" class="select-ghost mono native-ctrl" title="Playback Speed (J/K/L shuttle)" aria-label="Playback speed">
                   <option value="0.25">0.25×</option>
                   <option value="0.5">0.5×</option>
                   <option value="0.75">0.75×</option>
@@ -548,17 +585,42 @@
 
                 <div class="volume-wrap hide-sm native-ctrl">
                   <button id="muteBtn" class="btn-icon btn-icon-sm" title="Mute / Unmute (M)" aria-label="Mute">
-                    <svg id="volOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                    <svg id="volOffIcon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                    <svg id="volOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                    <svg id="volOffIcon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
                   </button>
                   <input id="volumeSlider" class="volume-slider" type="range" min="0" max="1" step="0.02" value="0.85" aria-label="Volume" />
                 </div>
 
-                <button id="shortcutsBtn" class="btn-icon btn-icon-sm hide-sm" title="Keyboard Shortcuts (?)" aria-label="Keyboard shortcuts">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                </button>
+                <div class="menu-anchor hide-sm">
+                  <button type="button" id="playerOptsBtn" class="btn-icon btn-icon-sm quiet-ctrl" aria-haspopup="dialog" aria-expanded="false" title="Playback settings (FPS &amp; Memory)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                  </button>
+                  <div id="playerOptsPopover" class="studio-popover popover-bottom-right hidden" role="dialog" aria-label="Playback settings">
+                    <div class="popover-section">
+                      <label class="popover-label" for="fpsSelect">Timeline Frame Rate</label>
+                      <select id="fpsSelect" class="select mono" style="width:100%;" aria-label="Frame rate">
+                        <option value="23.976">23.976 fps</option>
+                        <option value="24" selected>24 fps</option>
+                        <option value="25">25 fps</option>
+                        <option value="29.97">29.97 fps</option>
+                        <option value="30">30 fps</option>
+                        <option value="48">48 fps</option>
+                        <option value="50">50 fps</option>
+                        <option value="59.94">59.94 fps</option>
+                        <option value="60">60 fps</option>
+                      </select>
+                    </div>
+                    <div class="dropdown-sep"></div>
+                    <button type="button" id="playerOptsResourceBtn" class="dropdown-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                      <span>Stream &amp; Memory</span>
+                      <small id="playerOptsProfileLabel">Balanced</small>
+                    </button>
+                  </div>
+                </div>
+
                 <button id="fullscreenBtn" class="btn-icon btn-icon-sm" title="Fullscreen (F)" aria-label="Fullscreen">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                 </button>
               </div>
             </div>
@@ -571,13 +633,18 @@
             <div class="sidebar-title-row">
               <div class="sidebar-title">
                 <span>Comments</span>
-                <span id="commentCountBadge" class="spec-pill">0</span>
+                <span id="commentCountBadge" class="count-badge">0</span>
               </div>
-              <select id="commentSortSelect" class="select-compact" aria-label="Sort comments">
-                <option value="timecode">Timecode</option>
-                <option value="newest">Newest</option>
-                <option value="oldest">Oldest</option>
-              </select>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button type="button" id="toggleCommentSearchBtn" class="btn-icon btn-icon-sm" title="Search comments" aria-label="Search comments">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                </button>
+                <select id="commentSortSelect" class="select-ghost" aria-label="Sort comments">
+                  <option value="timecode">Timecode</option>
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                </select>
+              </div>
             </div>
             <div class="sidebar-filter-row" id="commentFilterRow">
               <button class="filter-chip active" data-filter="all">All</button>
@@ -586,8 +653,8 @@
               <button class="filter-chip" data-filter="drawings">Drawings</button>
               <button class="filter-chip" data-filter="fix">Fixes</button>
             </div>
-            <div class="sidebar-search-row">
-              <input id="commentSearchInput" class="input" type="search" placeholder="Filter notes, tags, authors…" style="flex:1;height:26px;font-size:11.5px;" aria-label="Search comments" />
+            <div class="sidebar-search-row" id="commentSearchRow">
+              <input id="commentSearchInput" class="input" type="search" placeholder="Filter notes, tags, authors…" style="flex:1;height:28px;font-size:12px;" aria-label="Search comments" />
             </div>
           </div>
 
@@ -599,46 +666,47 @@
           <div id="commentsList" class="comments-list"></div>
 
           <form id="commentComposerForm" class="comment-composer">
-            <div class="composer-top">
-              <div style="display:flex;align-items:center;gap:5px;">
-                <button type="button" id="composerTcBtn" class="tc-pill" title="Click to toggle timestamp lock to paused frame">
-                  <span id="composerTcLabel">00:00:00:00</span>
-                </button>
-                <input type="text" id="composerTcInput" class="tc-input hidden" value="00:00" placeholder="MM:SS" title="Type or scrub timeline to set timestamp (e.g. 01:24 or 10:24)" aria-label="Comment timestamp" />
-                <button type="button" id="composerRangeBtn" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;font-size:10.5px;" title="Attach an In→Out range duration to this comment">
-                  + Range
+            <div class="composer-box">
+              <div class="composer-top">
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <button type="button" id="composerTcBtn" class="tc-pill" title="Click to toggle timestamp lock to paused frame">
+                    <span id="composerTcLabel">00:00:00:00</span>
+                  </button>
+                  <input type="text" id="composerTcInput" class="tc-input hidden" value="00:00" placeholder="MM:SS" title="Type or scrub timeline to set timestamp (e.g. 01:24)" aria-label="Comment timestamp" />
+                  <button type="button" id="composerRangeBtn" class="btn btn-ghost btn-sm quiet-ctrl" style="height:22px;padding:0 6px;font-size:10.5px;" title="Attach an In→Out range duration">
+                    + Range
+                  </button>
+                </div>
+                <select id="composerTagSelect" class="select-ghost" aria-label="Feedback category">
+                  <option value="fix">Fix Required</option>
+                  <option value="color">Color / Grade</option>
+                  <option value="audio">Audio / SFX</option>
+                  <option value="gfx">Motion / GFX</option>
+                  <option value="cut">Cut / Pacing</option>
+                  <option value="approved">Approved</option>
+                  <option value="note" selected>Note</option>
+                </select>
+              </div>
+
+              <div id="composerAttachedBar" class="composer-attached-bar hidden">
+                <span id="composerAttachedText">1 annotation attached</span>
+                <button type="button" id="composerClearDraftBtn" style="color:var(--amber-bright);font-weight:600;font-size:10.5px;">Clear</button>
+              </div>
+
+              <textarea id="composerInput" class="composer-textarea" placeholder="Add a note at this frame… (press C)" rows="2"></textarea>
+
+              <div class="composer-bottom">
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" id="composerDrawBtn" class="btn btn-ghost btn-sm" title="Draw on current frame (B)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    <span>Draw</span>
+                  </button>
+                  <input id="reviewerNameInput" class="composer-name-input" type="text" placeholder="Your name" title="Reviewer display name" />
+                </div>
+                <button type="submit" id="composerSubmitBtn" class="btn btn-primary btn-sm">
+                  <span>Post</span>
                 </button>
               </div>
-              <select id="composerTagSelect" class="select-compact" aria-label="Feedback category">
-                <option value="fix">Fix Required</option>
-                <option value="color">Color / Grade</option>
-                <option value="audio">Audio / SFX</option>
-                <option value="gfx">Motion / GFX</option>
-                <option value="cut">Cut / Pacing</option>
-                <option value="approved">Approved</option>
-                <option value="note" selected>Note</option>
-              </select>
-            </div>
-
-            <div id="composerAttachedBar" class="composer-attached-bar hidden">
-              <span id="composerAttachedText">1 annotation attached to frame</span>
-              <button type="button" id="composerClearDraftBtn" style="color:var(--amber-bright);font-weight:600;font-size:10.5px;">Clear</button>
-            </div>
-
-            <textarea id="composerInput" class="composer-textarea" placeholder="Leave frame-exact feedback… (Press C anytime, start drawing to auto-pause)" rows="2"></textarea>
-
-            <div class="composer-bottom">
-              <div style="display:flex;align-items:center;gap:4px;">
-                <button type="button" id="composerDrawBtn" class="btn btn-ghost btn-sm" title="Draw on current frame (B)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                  <span>Annotate</span>
-                </button>
-                <input id="reviewerNameInput" class="input" type="text" placeholder="Your name" style="width:112px;height:25px;font-size:11px;padding:0 7px;" title="Reviewer display name" />
-              </div>
-              <button type="submit" id="composerSubmitBtn" class="btn btn-primary btn-sm">
-                <span>Post</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-              </button>
             </div>
           </form>
         </aside>
@@ -1037,6 +1105,44 @@
 
     <!-- Floating 3-dot card action menu portal (never clipped by card overflow) -->
     <div id="cardActionMenu" class="card-action-menu hidden" role="menu" aria-label="Reviewed session actions"></div>
+
+    <!-- Floating Stream & Memory Saver popover -->
+    <div id="resourcePopover" class="studio-popover resource-popover hidden" role="dialog" aria-label="Stream and memory settings">
+      <div class="res-pop-head">
+        <span>Stream &amp; Memory</span>
+        <span class="mono res-pop-meter"><strong id="resCacheUsageVal">0 MB</strong> <span style="color:var(--text-muted)">/</span> <span id="resCacheCapVal">24 MB cap</span></span>
+      </div>
+      <div class="res-bar-track">
+        <div id="resCacheBarFill" class="res-bar-fill" style="width:0%"></div>
+      </div>
+      <div class="res-profile-list" role="radiogroup" aria-label="Streaming memory profile">
+        <button type="button" class="res-profile-opt" data-stream-profile="eco" role="radio" aria-checked="false">
+          <div class="res-profile-row">
+            <strong>Low Data</strong>
+            <span class="mono">0 MB cache</span>
+          </div>
+          <small>Pure direct pass-through. Zero background prefetch or extra cache.</small>
+        </button>
+        <button type="button" class="res-profile-opt active" data-stream-profile="balanced" role="radio" aria-checked="true">
+          <div class="res-profile-row">
+            <strong>Balanced</strong>
+            <span class="mono">24 MB cap</span>
+          </div>
+          <small>Recommended. Lean rolling buffer that prefetches only while playing.</small>
+        </button>
+        <button type="button" class="res-profile-opt" data-stream-profile="turbo" role="radio" aria-checked="false">
+          <div class="res-profile-row">
+            <strong>Turbo 4K</strong>
+            <span class="mono">64 MB cap</span>
+          </div>
+          <small>Larger 12 MB read-ahead for heavy 50+ Mbps 4K masters. Auto-trims idle RAM.</small>
+        </button>
+      </div>
+      <div class="res-pop-foot">
+        <span class="res-foot-hint">Auto-clears in background</span>
+        <button type="button" id="resClearCacheBtn" class="btn btn-subtle btn-sm">Clear Cache</button>
+      </div>
+    </div>
 
     <!-- Global Drag & Drop Local Video Overlay -->
     <div id="dropOverlay" class="drop-overlay hidden">

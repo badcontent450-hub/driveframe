@@ -14,6 +14,9 @@ import {
   clearStreamCache,
   getStreamStats,
   syncTokenToServiceWorker,
+  syncPlaybackStateToSw,
+  getStreamProfile,
+  STREAM_PROFILES,
 } from './streamEngine.js';
 import { signInGoogle } from './driveApi.js';
 import { syncOverlayGeometry, renderAnnotations, setTool } from './annotations.js';
@@ -26,11 +29,14 @@ let demoPlayer = null;
 let transformLayer = null;
 let stageEl = null;
 let timelineZone = null;
+let tcDom = null;
+let lastTcCache = { cur: '', tot: '', frame: -1, pct: '', comp: '', compInp: '' };
 
 let isScrubbing = false;
 let reverseShuttleTimer = null;
 let shuttleLevel = 0; // -4..+4 for J/K/L
 let flashTimer = null;
+let stageIdleTimer = null;
 let panDrag = null;
 let rvfcId = null;
 let activeLoadGen = 0;
@@ -112,14 +118,58 @@ function getActiveStreamPillSpec() {
     const usesTurbo = !activeStreamBypass && (!state.guestMode || Boolean(getEffectiveApiKey()));
     return { text: `${label} · ${usesTurbo && state.swReady ? 'Turbo' : 'Direct'}`, cls: 'fhd' };
   }
-  if (state.asset?.source === 'bridge') return { text: 'Original · Bridge 206', cls: 'synced' };
+  if (state.asset?.source === 'bridge') return { text: 'Bridge 206', cls: 'synced' };
+  const prof = STREAM_PROFILES[getStreamProfile()];
   if (state.guestMode) {
-    return { text: activeStreamBypass ? 'Direct Guest · 206' : 'Direct Guest · Turbo', cls: 'synced' };
+    return { text: activeStreamBypass || prof.id === 'eco' ? 'Direct · Low Data' : `Direct · ${prof.shortLabel}`, cls: 'synced' };
+  }
+  if (!state.swReady || activeStreamBypass) {
+    return { text: 'Direct 206', cls: 'synced' };
   }
   return {
-    text: state.swReady && !activeStreamBypass ? 'Original · Direct Turbo' : 'Original · Direct 206',
-    cls: 'synced',
+    text: `Original · ${prof.shortLabel}`,
+    cls: prof.id === 'eco' ? 'fhd' : 'synced',
   };
+}
+
+function applyDynamicPreload(playing) {
+  if (!videoEl || state.playbackMode === 'demo' || state.playbackMode === 'proxy' || state.playbackMode === 'local' || state.playbackMode === 'blob') {
+    return;
+  }
+  const profile = getStreamProfile();
+  videoEl.preload = playing && profile !== 'eco' ? 'auto' : 'metadata';
+}
+
+export function refreshStreamProfileUi() {
+  if (!state.asset) return;
+  applyDynamicPreload(!state.paused);
+  const spec = getActiveStreamPillSpec();
+  setStreamPill(spec.text, spec.cls);
+  renderQualitySelector();
+  if (state.view === 'review' && state.playbackMode !== 'demo' && state.playbackMode !== 'proxy') {
+    lastStatsFetchAt = 0;
+    updateBufferedBar();
+  }
+}
+
+export function clearStageIdle() {
+  clearTimeout(stageIdleTimer);
+  stageIdleTimer = null;
+  stageEl?.classList.remove('is-playing-idle');
+}
+
+function scheduleStageIdle() {
+  clearTimeout(stageIdleTimer);
+  if (!stageEl || state.paused || state.playbackMode === 'proxy' || state.tool !== 'cursor' || state.draftShapes.length > 0) {
+    stageEl?.classList.remove('is-playing-idle');
+    return;
+  }
+  stageIdleTimer = setTimeout(() => {
+    const hasOpenPopover = Boolean(document.querySelector('.studio-popover:not(.hidden), .dropdown-menu:not(.hidden)'));
+    if (!state.paused && !hasOpenPopover && state.tool === 'cursor' && state.draftShapes.length === 0) {
+      stageEl?.classList.add('is-playing-idle');
+    }
+  }, 2200);
 }
 
 function syncTransportModeUi() {
@@ -211,10 +261,16 @@ function scheduleBufferingPill() {
 function startBufferHudTimer() {
   stopBufferHudTimer();
   bufferHudTimer = setInterval(() => {
-    if (state.view === 'review' && videoEl && state.playbackMode !== 'demo' && state.playbackMode !== 'proxy') {
+    if (
+      document.visibilityState === 'visible' &&
+      state.view === 'review' &&
+      videoEl &&
+      state.playbackMode !== 'demo' &&
+      state.playbackMode !== 'proxy'
+    ) {
       updateBufferedBar();
     }
-  }, 1200);
+  }, 2200);
 }
 
 function stopBufferHudTimer() {
@@ -254,9 +310,10 @@ export function renderQualitySelector() {
       label: `${primaryTag}Direct · Full Controls${primaryMbps ? ` (${primaryMbps})` : ''}`,
     });
   } else {
+    const profLabel = state.swReady ? STREAM_PROFILES[getStreamProfile()].shortLabel : 'Direct';
     opts.push({
       value: 'direct',
-      label: `${primaryTag}Original · ${state.swReady ? 'Direct Turbo' : 'Direct'}${primaryMbps ? ` (${primaryMbps})` : ''}`,
+      label: `${primaryTag}Original · ${profLabel}${primaryMbps ? ` (${primaryMbps})` : ''}`,
     });
   }
 
@@ -298,6 +355,28 @@ export function initPlayer() {
   transformLayer = document.getElementById('viewportTransform');
   stageEl = document.getElementById('viewportStage');
   timelineZone = document.getElementById('timelineZone');
+  tcDom = {
+    cur: document.getElementById('tcCurrent'),
+    tot: document.getElementById('tcTotal'),
+    hudFrameNum: document.getElementById('hudFrameChip')?.firstElementChild || null,
+    played: document.getElementById('timelinePlayed'),
+    head: document.getElementById('timelinePlayhead'),
+    compTc: document.getElementById('composerTcLabel'),
+    tcInp: document.getElementById('composerTcInput'),
+  };
+  stageEl?.addEventListener(
+    'pointermove',
+    () => {
+      if (stageEl.classList.contains('is-playing-idle')) {
+        clearStageIdle();
+      }
+      if (!state.paused) scheduleStageIdle();
+    },
+    { passive: true }
+  );
+  stageEl?.addEventListener('pointerleave', () => {
+    if (!state.paused) scheduleStageIdle();
+  });
 
   demoPlayer = new DemoPlayer(
     demoCanvas,
@@ -398,10 +477,16 @@ export function stopPlayback({ clearCache = false, keepFileId = null } = {}) {
   hideBufferingPill();
   stopBufferHudTimer();
   clearGuestProbeTimer();
+  clearStageIdle();
+  syncPlaybackStateToSw(false);
   activeMediaLoaded = false;
+  lastTcCache = { cur: '', tot: '', frame: -1, pct: '', comp: '', compInp: '' };
+  cachedSwStats = null;
+  lastStatsFetchAt = 0;
   demoPlayer?.pause();
   if (videoEl) {
     videoEl.pause();
+    videoEl.preload = 'metadata';
     videoEl.removeAttribute('src');
     videoEl.load();
   }
@@ -575,6 +660,7 @@ export async function loadAssetIntoPlayer(
     // Opaque cross-origin media load (no CORS header required from drive.usercontent.google.com)
     videoEl.removeAttribute('crossorigin');
     videoEl.referrerPolicy = 'no-referrer';
+    videoEl.preload = autoPlay ? 'auto' : 'metadata';
     videoEl.src = getPublicDirectDriveUrl(streamFile);
     videoEl.playbackRate = state.playbackRate || 1;
     videoEl.load();
@@ -648,8 +734,10 @@ export async function loadAssetIntoPlayer(
     return;
   }
 
-  // Default: Direct HTTP 206 Byte-Range Turbo Streaming (with 16 MB SW read-ahead prefetch)
+  // Default: Direct HTTP 206 Byte-Range Streaming using active Eco/Balanced/Turbo profile
   const useApiKeyOnly = Boolean(state.guestMode);
+  const profMeta = STREAM_PROFILES[getStreamProfile()];
+  const isEco = profMeta.id === 'eco';
   const durEst = state.duration || (streamFile.durationMs || asset.durationMs || 0) / 1000;
   const mbpsStr = formatMbps(streamFile.size, durEst);
   showStateOverlay({
@@ -659,10 +747,10 @@ export async function loadAssetIntoPlayer(
         : 'Retrying direct pass-through stream…'
       : isCompanion
       ? `Switching to ${streamLabel}…`
-      : 'Opening direct turbo stream…',
+      : 'Opening direct stream…',
     sub: bypassCache
       ? `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — bypassing read-ahead cache for compatibility.`
-      : `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — 16 MB read-ahead cache active.`,
+      : `${streamFile.name}${streamFile.size ? ` (${formatBytes(streamFile.size)}${mbpsStr ? ` · ${mbpsStr}` : ''})` : ''} — ${profMeta.label} (${profMeta.capLabel}).`,
     spinner: true,
     actions: useApiKeyOnly
       ? [{ label: 'Use Drive Preview', onClick: () => fallbackGuestToProxy() }]
@@ -689,8 +777,8 @@ export async function loadAssetIntoPlayer(
       return loadAssetIntoPlayer(asset, 'blob', initialTime, { autoPlay, preserveLoop });
     }
     showStateOverlay({
-      title: 'Direct 4K Turbo Engine needs a quick reload',
-      sub: 'Reload once to activate the Service Worker read-ahead streamer, or pick another mode below.',
+      title: 'Direct stream engine needs a quick reload',
+      sub: 'Reload once to activate the Service Worker byte-range streamer, or pick another mode below.',
       spinner: false,
       actions: [
         { label: 'Reload Page', cls: 'btn-primary', onClick: () => location.reload() },
@@ -709,6 +797,8 @@ export async function loadAssetIntoPlayer(
     videoEl.removeAttribute('crossorigin');
   }
 
+  // Only preload full streaming window once playback actually starts (prevents heavy paused downloads)
+  videoEl.preload = autoPlay && !isEco ? 'auto' : 'metadata';
   videoEl.src = streamUrl;
   videoEl.playbackRate = state.playbackRate || 1;
   videoEl.load();
@@ -858,7 +948,7 @@ function showCodecOrStreamError(
 function setStreamPill(text, cls) {
   const pill = document.getElementById('reviewStreamPill');
   if (!pill) return;
-  pill.className = `spec-pill hide-md ${cls || ''}`.trim();
+  pill.className = `spec-pill hide-md resource-trigger-pill ${cls || ''}`.trim();
   pill.textContent = text;
 }
 
@@ -974,24 +1064,33 @@ function bindVideoEvents() {
   videoEl.addEventListener('playing', () => {
     hideStateOverlay();
     hideBufferingPill();
+    syncPlaybackStateToSw(true);
+    applyDynamicPreload(true);
     const spec = getActiveStreamPillSpec();
     setStreamPill(spec.text, spec.cls);
     syncPlayPauseUi();
     updateBufferedBar();
     startRvfc();
+    scheduleStageIdle();
   });
 
   videoEl.addEventListener('play', () => {
     state.paused = false;
     state.pinnedViewCommentId = null;
+    syncPlaybackStateToSw(true);
+    applyDynamicPreload(true);
     syncPlayPauseUi();
     startRvfc();
+    scheduleStageIdle();
   });
 
   videoEl.addEventListener('pause', () => {
     state.paused = true;
     cancelRvfc();
     hideBufferingPill();
+    syncPlaybackStateToSw(false);
+    applyDynamicPreload(false);
+    clearStageIdle();
     const spec = getActiveStreamPillSpec();
     setStreamPill(spec.text, spec.cls);
     syncPlayPauseUi();
@@ -1012,6 +1111,9 @@ function bindVideoEvents() {
 
   videoEl.addEventListener('ended', () => {
     hideBufferingPill();
+    syncPlaybackStateToSw(false);
+    applyDynamicPreload(false);
+    clearStageIdle();
     if (state.loop) {
       seekTo(state.inPoint ?? 0);
       play();
@@ -1208,7 +1310,7 @@ function handleTimeTick(t) {
   }
 
   updateTimecodeUi();
-  renderAnnotations();
+  renderAnnotations({ fromPlayback: true });
   emit('player:time', clamped);
 }
 
@@ -1399,44 +1501,58 @@ function syncPlayPauseUi() {
 }
 
 export function updateTimecodeUi() {
-  const tcCur = document.getElementById('tcCurrent');
-  const tcTot = document.getElementById('tcTotal');
-  const hudFrame = document.getElementById('hudFrameChip');
-  const played = document.getElementById('timelinePlayed');
-  const head = document.getElementById('timelinePlayhead');
-  const compTc = document.getElementById('composerTcLabel');
+  const d = tcDom || {};
+  const curStr = formatTimecode(state.currentTime, state.fps, state.tcMode);
+  if (d.cur && curStr !== lastTcCache.cur) {
+    lastTcCache.cur = curStr;
+    d.cur.textContent = curStr;
+  }
+  const totStr = formatTimecode(state.duration, state.fps, state.tcMode);
+  if (d.tot && totStr !== lastTcCache.tot) {
+    lastTcCache.tot = totStr;
+    d.tot.textContent = totStr;
+  }
 
-  if (tcCur) tcCur.textContent = formatTimecode(state.currentTime, state.fps, state.tcMode);
-  if (tcTot) tcTot.textContent = formatTimecode(state.duration, state.fps, state.tcMode);
-
-  if (hudFrame) {
-    const fNum = timeToFrame(state.currentTime, state.fps);
-    hudFrame.firstElementChild.textContent = `F${fNum}`;
+  const fNum = timeToFrame(state.currentTime, state.fps);
+  if (d.hudFrameNum && fNum !== lastTcCache.frame) {
+    lastTcCache.frame = fNum;
+    d.hudFrameNum.textContent = `F${fNum}`;
   }
 
   const pct = state.duration > 0 ? Math.max(0, Math.min(100, (state.currentTime / state.duration) * 100)) : 0;
-  if (played) played.style.width = `${pct}%`;
-  if (head) head.style.left = `${pct}%`;
-  timelineZone?.setAttribute('aria-valuenow', pct.toFixed(1));
+  const pctStr = `${pct.toFixed(2)}%`;
+  if (pctStr !== lastTcCache.pct) {
+    lastTcCache.pct = pctStr;
+    if (d.played) d.played.style.width = pctStr;
+    if (d.head) d.head.style.left = pctStr;
+    timelineZone?.setAttribute('aria-valuenow', pct.toFixed(1));
+  }
 
-  if (compTc) {
+  if (d.compTc) {
     const displayT = state.composerLockedTime != null ? state.composerLockedTime : state.currentTime;
     const base = formatTimecode(displayT, state.fps, 'smpte', true);
-    compTc.textContent =
+    const compStr =
       state.composerEndTime != null && state.composerEndTime > displayT
         ? `${base} → ${formatTimecode(state.composerEndTime, state.fps, 'smpte', true)}`
         : base;
+    if (compStr !== lastTcCache.comp) {
+      lastTcCache.comp = compStr;
+      d.compTc.textContent = compStr;
+    }
   }
 
-  const tcInp = document.getElementById('composerTcInput');
-  if (tcInp && state.playbackMode === 'proxy' && document.activeElement !== tcInp) {
+  if (d.tcInp && state.playbackMode === 'proxy' && document.activeElement !== d.tcInp) {
     const displayT = state.composerLockedTime != null ? state.composerLockedTime : state.currentTime;
     const safe = Math.max(0, Math.round(displayT));
     const h = Math.floor(safe / 3600);
     const m = Math.floor(safe / 60) % 60;
     const s = safe % 60;
     const p2 = (n) => String(n).padStart(2, '0');
-    tcInp.value = h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
+    const inpStr = h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
+    if (inpStr !== lastTcCache.compInp) {
+      lastTcCache.compInp = inpStr;
+      d.tcInp.value = inpStr;
+    }
   }
 }
 
@@ -1524,9 +1640,10 @@ function updateBufferedBar() {
   else if (aheadSec >= 2.5) healthCls = 'buf-warn';
   chip.className = `hud-chip mono ${healthCls}`;
 
-  // Refresh SW cache stats occasionally for rich hover diagnostics
+  // Refresh SW cache stats lazily while playing (avoid pinging SW repeatedly while paused)
   const now = Date.now();
-  if (state.swReady && now - lastStatsFetchAt > 4000) {
+  const minInterval = state.paused ? 20_000 : 6000;
+  if (state.swReady && (!cachedSwStats || now - lastStatsFetchAt > minInterval)) {
     lastStatsFetchAt = now;
     getStreamStats()
       .then((st) => {
@@ -1536,11 +1653,12 @@ function updateBufferedBar() {
   }
 
   if (cachedSwStats) {
+    const prof = STREAM_PROFILES[cachedSwStats.profile || getStreamProfile()];
     const cachedStr = formatBytes(cachedSwStats.cachedBytes || 0);
-    const speedStr = cachedSwStats.lastBps ? ` · Last fetch ${formatBytes(cachedSwStats.lastBps)}/s` : '';
-    chip.title = `Turbo SW v${cachedSwStats.version || '2'} · ${cachedStr} cached (${cachedSwStats.hits || 0} hits / ${cachedSwStats.misses || 0} misses)${speedStr}`;
+    const speedStr = cachedSwStats.lastBps ? ` · ${formatBytes(cachedSwStats.lastBps)}/s` : '';
+    chip.title = `${prof.label} (${cachedStr} / ${prof.capLabel})${speedStr} — click to change or clear cache`;
   } else {
-    chip.title = 'Estimated stream bitrate & seconds buffered ahead of playhead (pause briefly to build extra cushion)';
+    chip.title = 'Stream bitrate & seconds buffered ahead — click to manage memory & cache';
   }
 }
 
@@ -1739,6 +1857,7 @@ export function setZoom(level) {
     b.classList.toggle('active', String(b.dataset.zoom) === String(state.zoom));
   });
   flashHud(state.zoom === 'fit' ? 'ZOOM FIT' : `ZOOM ${Math.round(state.zoom * 100)}%`);
+  emit('view:changed');
 }
 
 export function resetZoom() {
@@ -1749,15 +1868,18 @@ export function resetZoom() {
   document.querySelectorAll('.zoom-hud [data-zoom]').forEach((b) => {
     b.classList.toggle('active', b.dataset.zoom === 'fit');
   });
+  emit('view:changed');
 }
 
 function applyTransform() {
   if (!transformLayer) return;
   const scale = state.zoom === 'fit' ? 1 : state.zoom;
   if (scale === 1 && state.panX === 0 && state.panY === 0) {
+    transformLayer.classList.remove('is-zoomed');
     transformLayer.style.transform = '';
     return;
   }
+  transformLayer.classList.add('is-zoomed');
   transformLayer.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${scale})`;
 }
 

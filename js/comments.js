@@ -533,31 +533,31 @@ export function setSyncUi(mode) {
   if (!btn || !txt) return;
   btn.style.color = '';
   if (mode === 'live') {
-    btn.className = 'spec-pill live-pill hide-sm';
-    txt.textContent = 'Live · Synced';
-    btn.title = 'Real-time comment sync active (auto-updates every 4s)';
+    btn.className = 'sync-indicator live-pill hide-sm';
+    txt.textContent = 'Live';
+    btn.title = 'Live comment sync active (adaptive 5–30s polling, pauses when tab is hidden)';
   } else if (mode === 'synced') {
-    btn.className = 'spec-pill synced hide-sm';
-    txt.textContent = 'Synced to Drive';
+    btn.className = 'sync-indicator synced hide-sm';
+    txt.textContent = 'Synced';
   } else if (mode === 'saving') {
-    btn.className = 'spec-pill uhd hide-sm';
+    btn.className = 'sync-indicator uhd hide-sm';
     txt.textContent = 'Syncing…';
   } else if (mode === 'loading') {
-    btn.className = 'spec-pill hide-sm';
-    txt.textContent = 'Loading notes…';
+    btn.className = 'sync-indicator hide-sm';
+    txt.textContent = 'Loading…';
   } else if (mode === 'ready') {
-    btn.className = 'spec-pill fhd hide-sm';
-    txt.textContent = 'Drive Auto-Sync';
+    btn.className = 'sync-indicator fhd hide-sm';
+    txt.textContent = 'Auto-Sync';
   } else if (mode === 'snapshot') {
-    btn.className = 'spec-pill uhd hide-sm';
-    txt.textContent = 'Shared Snapshot';
+    btn.className = 'sync-indicator uhd hide-sm';
+    txt.textContent = 'Snapshot';
   } else if (mode === 'error') {
-    btn.className = 'spec-pill hide-sm';
+    btn.className = 'sync-indicator hide-sm';
     btn.style.color = 'var(--crimson-bright)';
     txt.textContent = 'Sync retry';
   } else {
-    btn.className = 'spec-pill hide-sm';
-    txt.textContent = 'Saved Locally';
+    btn.className = 'sync-indicator hide-sm';
+    txt.textContent = 'Saved';
   }
 }
 
@@ -760,6 +760,7 @@ function escapeHtml(s) {
 }
 
 export function renderCommentsList() {
+  lastHighlightedCommentId = '__init__';
   const container = document.getElementById('commentsList');
   const badge = document.getElementById('commentCountBadge');
   if (!container) return;
@@ -1002,10 +1003,12 @@ export function renderCommentsList() {
   }
 }
 
+let lastHighlightedCommentId = '__init__';
+
 function highlightActiveCommentCard(scrollIntoView = false) {
   const t = state.currentTime;
   let activeId = state.pinnedViewCommentId;
-  if (!activeId) {
+  if (!activeId && state.comments.length) {
     const near = state.comments.find((c) => {
       if (c.endTime != null && c.endTime > c.time) return t >= c.time - 0.1 && t <= c.endTime + 0.1;
       return Math.abs(c.time - t) <= 0.35;
@@ -1013,6 +1016,8 @@ function highlightActiveCommentCard(scrollIntoView = false) {
     activeId = near?.id || null;
   }
   state.activeCommentId = activeId;
+  if (activeId === lastHighlightedCommentId && !scrollIntoView) return;
+  lastHighlightedCommentId = activeId;
 
   document.querySelectorAll('#commentsList .comment-card').forEach((el) => {
     const isAct = el.dataset.id === activeId;

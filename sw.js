@@ -1,26 +1,59 @@
 /**
- * DriveFrame Service Worker v2.1 — Turbo Read-Ahead Byte-Range Streaming Engine
+ * DriveFrame Service Worker v2.2 — Resource-Light Adaptive Byte-Range Streaming Engine
  *
- * Eliminates micro-buffering on high-bitrate 4K (50–120 Mbps) & 1080p Google Drive videos:
- *   - Tuned adaptive chunks (6 MB fast-start probe, 16 MB sequential streaming windows)
- *   - Progressive shared chunk cache (join in-flight prefetches with 0ms wait)
- *   - Gentle 1-chunk (16 MB) sequential read-ahead prefetch after initial header probe
- *   - Bounded 96 MB LRU cache for instant (<1ms) backward frame stepping & In/Out loops
- *   - Smart seek cancellation, upstream Content-Range reconciliation & ?bypass=1 pass-through
- *   - Structured lastError & okResponses diagnostics for accurate player error recovery
- *   - Supports both OAuth Bearer (owner/signed-in) AND restricted Drive API Key (zero-login guests)
- *   - Same-origin stream URL keeps <canvas> untainted for full-res 4K PNG exports
+ * Minimizes RAM, browser cache, and idle bandwidth while keeping 4K/1080p playback smooth:
+ *   - 3 selectable memory profiles (synced via message & query param across SW wakeups):
+ *       * eco      : 0 MB SW cache — pure HTTP 206 pass-through, zero speculative prefetch
+ *       * balanced : 24 MB LRU cap (default), 4 MB start / 6 MB chunks, prefetch while playing only
+ *       * turbo    : 64 MB LRU cap, 6 MB start / 12 MB chunks for very high-bitrate 4K masters
+ *   - Aborts unattached background prefetches immediately on pause or tab hide
+ *   - Lazily prunes expired idle chunks (no persistent background interval blocking SW sleep)
+ *   - Cache-Control: no-store prevents duplicating multi-GB video slices into browser disk cache
+ *   - Upstream Content-Range reconciliation, ?bypass=1 pass-through & structured error telemetry
  */
 
-const SW_VERSION = '2.1.0';
+const SW_VERSION = '2.2.0';
 const STREAM_MARKER = '/__drive_stream__/';
 
-const INITIAL_CHUNK_BYTES = 6 * 1024 * 1024;    // 6 MB fast initial burst
-const STREAM_CHUNK_BYTES = 16 * 1024 * 1024;    // 16 MB sequential chunks (smooth & Drive-friendly)
-const MAX_CHUNK_BYTES = 24 * 1024 * 1024;       // 24 MB max single range window
-const MAX_CACHE_BYTES = 96 * 1024 * 1024;       // Hard 96 MB RAM cap
-const SEEK_ABORT_DIST = 48 * 1024 * 1024;       // Cancel prefetches >48 MB from latest seek
-const PREFETCH_COUNT = 1;                       // 1 sequential read-ahead window (avoids 3x burst 403/429!)
+const STREAM_PROFILES = {
+  eco: {
+    initialChunk: 2 * 1024 * 1024,
+    streamChunk: 4 * 1024 * 1024,
+    maxChunk: 8 * 1024 * 1024,
+    maxCache: 0,
+    seekAbortDist: 8 * 1024 * 1024,
+    prefetchCount: 0,
+    ttlMs: 0,
+  },
+  balanced: {
+    initialChunk: 4 * 1024 * 1024,
+    streamChunk: 6 * 1024 * 1024,
+    maxChunk: 12 * 1024 * 1024,
+    maxCache: 24 * 1024 * 1024,
+    seekAbortDist: 20 * 1024 * 1024,
+    prefetchCount: 1,
+    ttlMs: 25_000,
+  },
+  turbo: {
+    initialChunk: 6 * 1024 * 1024,
+    streamChunk: 12 * 1024 * 1024,
+    maxChunk: 20 * 1024 * 1024,
+    maxCache: 64 * 1024 * 1024,
+    seekAbortDist: 36 * 1024 * 1024,
+    prefetchCount: 1,
+    ttlMs: 45_000,
+  },
+};
+
+let activeProfile = 'balanced';
+let INITIAL_CHUNK_BYTES = STREAM_PROFILES.balanced.initialChunk;
+let STREAM_CHUNK_BYTES = STREAM_PROFILES.balanced.streamChunk;
+let MAX_CHUNK_BYTES = STREAM_PROFILES.balanced.maxChunk;
+let MAX_CACHE_BYTES = STREAM_PROFILES.balanced.maxCache;
+let SEEK_ABORT_DIST = STREAM_PROFILES.balanced.seekAbortDist;
+let PREFETCH_COUNT = STREAM_PROFILES.balanced.prefetchCount;
+let CHUNK_TTL_MS = STREAM_PROFILES.balanced.ttlMs;
+let isPlaying = false;
 
 let authState = {
   token: null,
@@ -70,6 +103,27 @@ function recordStreamError(fileId, status, rawText) {
   };
 }
 
+function applyStreamProfile(name) {
+  const key = STREAM_PROFILES[name] ? name : 'balanced';
+  if (key === activeProfile && MAX_CACHE_BYTES === STREAM_PROFILES[key].maxCache) return key;
+  const p = STREAM_PROFILES[key];
+  activeProfile = key;
+  INITIAL_CHUNK_BYTES = p.initialChunk;
+  STREAM_CHUNK_BYTES = p.streamChunk;
+  MAX_CHUNK_BYTES = p.maxChunk;
+  MAX_CACHE_BYTES = p.maxCache;
+  SEEK_ABORT_DIST = p.seekAbortDist;
+  PREFETCH_COUNT = p.prefetchCount;
+  CHUNK_TTL_MS = p.ttlMs;
+  if (MAX_CACHE_BYTES === 0) {
+    abortIdlePrefetches();
+    pruneExpiredChunks(0);
+  } else {
+    evictLruIfNeeded(0);
+  }
+  return activeProfile;
+}
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
@@ -89,6 +143,30 @@ function clearAllCache(keepFileId = null) {
   for (const key of inFlightStarts.keys()) {
     if (keepFileId && key.startsWith(`${keepFileId}:`)) continue;
     inFlightStarts.delete(key);
+  }
+}
+
+function abortIdlePrefetches() {
+  for (const [key, entry] of chunkCache.entries()) {
+    if (!entry.done && entry.activeReaders === 0) {
+      try {
+        entry.controller?.abort();
+      } catch {}
+      chunkCache.delete(key);
+    }
+  }
+}
+
+function pruneExpiredChunks(maxAgeMs = CHUNK_TTL_MS) {
+  const now = Date.now();
+  for (const [key, entry] of chunkCache.entries()) {
+    if (entry.activeReaders > 0) continue;
+    if (maxAgeMs <= 0 || now - (entry.touchedAt || 0) >= maxAgeMs) {
+      try {
+        if (!entry.done) entry.controller?.abort();
+      } catch {}
+      chunkCache.delete(key);
+    }
   }
 }
 
@@ -231,6 +309,7 @@ function createSliceStream(entry, reqStart, reqEnd, requestSignal) {
             const view = part.slice(sliceStart, sliceEnd);
             pos += view.byteLength;
             entry.lastUsed = ++lruClock;
+            entry.touchedAt = Date.now();
             controller.enqueue(view);
             if (pos >= endExclusive) {
               cleanup();
@@ -274,26 +353,68 @@ self.addEventListener('message', (event) => {
     if (data.resourceKeys && typeof data.resourceKeys === 'object') {
       authState.resourceKeys = { ...authState.resourceKeys, ...data.resourceKeys };
     }
+    if (data.profile) applyStreamProfile(data.profile);
     lastError = null;
     if (event.ports?.[0]) {
-      event.ports[0].postMessage({ ok: true, version: SW_VERSION });
+      event.ports[0].postMessage({
+        ok: true,
+        version: SW_VERSION,
+        profile: activeProfile,
+        maxCacheBytes: MAX_CACHE_BYTES,
+      });
+    }
+  } else if (data.type === 'SET_PROFILE') {
+    const applied = applyStreamProfile(data.profile);
+    if (event.ports?.[0]) {
+      event.ports[0].postMessage({
+        ok: true,
+        version: SW_VERSION,
+        profile: applied,
+        maxCacheBytes: MAX_CACHE_BYTES,
+        cachedBytes: getCacheBytes(),
+      });
+    }
+  } else if (data.type === 'SET_PLAY_STATE') {
+    isPlaying = Boolean(data.playing);
+    if (!isPlaying) {
+      abortIdlePrefetches();
+    }
+    if (event.ports?.[0]) {
+      event.ports[0].postMessage({ ok: true, isPlaying, cachedBytes: getCacheBytes() });
+    }
+  } else if (data.type === 'TRIM_CACHE') {
+    abortIdlePrefetches();
+    const age = data.maxAgeMs !== undefined ? Number(data.maxAgeMs) : CHUNK_TTL_MS;
+    pruneExpiredChunks(Number.isFinite(age) ? age : CHUNK_TTL_MS);
+    if (event.ports?.[0]) {
+      event.ports[0].postMessage({
+        ok: true,
+        cachedBytes: getCacheBytes(),
+        chunkCount: chunkCache.size,
+      });
     }
   } else if (data.type === 'CLEAR_TOKEN') {
     authState = { token: null, expiresAt: 0, apiKey: authState.apiKey || '', resourceKeys: {} };
     clearAllCache();
+    isPlaying = false;
     lastError = null;
     streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0, okResponses: 0 };
     if (event.ports?.[0]) event.ports[0].postMessage({ ok: true });
   } else if (data.type === 'CLEAR_CACHE') {
     clearAllCache(data.keepFileId || null);
+    if (!data.keepFileId) isPlaying = false;
     lastError = null;
     streamStats = { hits: 0, misses: 0, prefetches: 0, lastBps: 0, okResponses: 0 };
-    if (event.ports?.[0]) event.ports[0].postMessage({ ok: true });
+    if (event.ports?.[0]) event.ports[0].postMessage({ ok: true, cachedBytes: getCacheBytes() });
   } else if (data.type === 'GET_STATS') {
+    pruneExpiredChunks(CHUNK_TTL_MS);
     if (event.ports?.[0]) {
       event.ports[0].postMessage({
         ok: true,
         version: SW_VERSION,
+        profile: activeProfile,
+        maxCacheBytes: MAX_CACHE_BYTES,
+        isPlaying,
         cachedBytes: getCacheBytes(),
         chunkCount: chunkCache.size,
         ...streamStats,
@@ -305,6 +426,8 @@ self.addEventListener('message', (event) => {
       event.ports[0].postMessage({
         ok: true,
         version: SW_VERSION,
+        profile: activeProfile,
+        maxCacheBytes: MAX_CACHE_BYTES,
         hasToken: Boolean(authState.token),
         hasApiKey: Boolean(authState.apiKey),
       });
@@ -565,6 +688,7 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
       controller,
       isPrefetch,
       lastUsed: ++lruClock,
+      touchedAt: Date.now(),
     };
 
     chunkCache.set(cacheKey, entry);
@@ -585,10 +709,12 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
           if (value && value.byteLength > 0) {
             entry.parts.push(value);
             entry.received += value.byteLength;
+            entry.touchedAt = Date.now();
             notifyWaiters(entry);
           }
         }
         entry.done = true;
+        entry.touchedAt = Date.now();
         const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
         if (entry.received >= 512 * 1024) {
           streamStats.lastBps = Math.round(entry.received / elapsedSec);
@@ -616,9 +742,11 @@ async function startCachedChunk({ fileId, start, end, totalSize, mime, rk, useAp
 }
 
 /**
- * Trigger rolling background read-ahead prefetches immediately after the active window.
+ * Trigger rolling background read-ahead prefetches ONLY during active playback
+ * so pausing on a frame never wastes internet bandwidth or RAM.
  */
 function schedulePrefetchAhead({ fileId, afterByte, totalSize, mime, rk, useApiKeyOnly }) {
+  if (!isPlaying || PREFETCH_COUNT <= 0 || MAX_CACHE_BYTES <= 0) return;
   if (!totalSize || afterByte >= totalSize) return;
   // Don't prefetch when probing the very end of the file (MP4 moov atom lookup)
   if (totalSize - afterByte < 512 * 1024) return;
@@ -660,11 +788,17 @@ async function handleStreamRequest(request, url) {
   if (!fileId) return new Response('Missing Drive file ID', { status: 400 });
 
   const params = url.searchParams;
+  const urlProfile = params.get('profile');
+  if (urlProfile && STREAM_PROFILES[urlProfile]) {
+    applyStreamProfile(urlProfile);
+  }
+  pruneExpiredChunks(CHUNK_TTL_MS);
+
   const declaredMime = params.get('mime') || 'video/mp4';
   const declaredSize = Number(params.get('size')) || 0;
   const rk = params.get('rk') || null;
   const useApiKeyOnly = params.get('mode') === 'apikey';
-  const bypassCache = params.get('bypass') === '1';
+  const bypassCache = params.get('bypass') === '1' || MAX_CACHE_BYTES <= 0;
   const urlKey = params.get('ak') || '';
   if (urlKey && !authState.apiKey) authState.apiKey = urlKey;
 

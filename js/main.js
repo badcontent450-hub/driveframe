@@ -21,7 +21,15 @@ import {
   restoreSessionToken,
   signInGoogle,
 } from './driveApi.js';
-import { initStreamEngine, syncTokenToServiceWorker } from './streamEngine.js';
+import {
+  initStreamEngine,
+  syncTokenToServiceWorker,
+  getStreamProfile,
+  setStreamProfile,
+  getStreamStats,
+  clearStreamCache,
+  STREAM_PROFILES,
+} from './streamEngine.js';
 import {
   initAnnotations,
   setTool,
@@ -29,6 +37,7 @@ import {
   redoStroke,
   deleteSelectedShape,
   syncOverlayGeometry,
+  releaseOverlayCanvases,
 } from './annotations.js';
 import {
   initPlayer,
@@ -44,6 +53,8 @@ import {
   toggleLoop,
   setZoom,
   updateTimecodeUi,
+  refreshStreamProfileUi,
+  clearStageIdle,
 } from './player.js';
 import {
   initComments,
@@ -59,9 +70,11 @@ import {
   updateAccountCard,
   renderReviewVersionSelect,
   closeCardActionMenu,
+  clearLibraryListCache,
 } from './library.js';
 import { initExporter } from './exporter.js';
 import { initSetupModal, openSetupModal } from './setupModal.js';
+import { formatBytes } from './timecode.js';
 import {
   initShareModal,
   stopLiveSync,
@@ -74,9 +87,13 @@ import {
 } from './shareSync.js';
 import { DEMO_ASSETS } from './demoData.js';
 
+const companionCache = new Map();
+let closeAllPopoversFn = () => {};
+
 function switchView(viewName) {
   state.view = viewName;
   closeCardActionMenu();
+  closeAllPopoversFn();
   document.getElementById('libraryView')?.classList.toggle('hidden', viewName !== 'library');
   document.getElementById('reviewView')?.classList.toggle('hidden', viewName !== 'review');
   if (viewName === 'review') {
@@ -109,18 +126,31 @@ async function openAsset(asset, initialTime = 0, reviewOpts = {}) {
     loadReviewForAsset(asset, reviewOpts),
   ];
 
-  // Probe sibling 1080p / 720p / Proxy renditions in the same Drive folder without blocking start
-  if (asset.source === 'drive' && isSignedIn() && asset.parents?.length) {
-    findCompanionRenditions(asset).then((companions) => {
-      if (state.asset?.id !== asset.id || !companions.length) return;
-      state.companionRenditions = companions;
-      renderQualitySelector();
-      showToast(
-        `Linked ${companions[0].label} rendition — switch anytime in the top-right quality menu.`,
-        'info',
-        3600
-      );
-    });
+  // Probe sibling 1080p / 720p / Proxy renditions for larger Drive files (cached per session to avoid extra API calls)
+  if (asset.source === 'drive' && isSignedIn() && asset.parents?.length && (Number(asset.size) || 0) >= 8 * 1024 * 1024) {
+    if (companionCache.has(asset.id)) {
+      const cached = companionCache.get(asset.id);
+      if (cached.length) {
+        state.companionRenditions = cached;
+        renderQualitySelector();
+      }
+    } else {
+      findCompanionRenditions(asset).then((companions) => {
+        if (companionCache.size >= 30) {
+          const oldest = companionCache.keys().next().value;
+          if (oldest !== undefined) companionCache.delete(oldest);
+        }
+        companionCache.set(asset.id, companions || []);
+        if (state.asset?.id !== asset.id || !companions.length) return;
+        state.companionRenditions = companions;
+        renderQualitySelector();
+        showToast(
+          `Linked ${companions[0].label} rendition — switch anytime from the quality menu.`,
+          'info',
+          3200
+        );
+      });
+    }
   }
 
   await Promise.all(tasks);
@@ -592,6 +622,223 @@ function initGlobalShortcuts() {
   });
 }
 
+function initStudioPopovers() {
+  const GUIDE_SHORT = {
+    none: '',
+    thirds: 'Thirds',
+    safe: 'Safe',
+    crop_9_16: '9:16',
+    crop_4_5: '4:5',
+    crop_1_1: '1:1',
+    crosshair: 'Cross',
+  };
+
+  const pairs = [
+    { btn: 'reviewMoreMenuBtn', pop: 'reviewMoreDropdown' },
+    { btn: 'viewportViewMenuBtn', pop: 'viewportViewPopover' },
+    { btn: 'shapesMenuBtn', pop: 'shapesPopover' },
+    { btn: 'inkStyleBtn', pop: 'inkStylePopover' },
+    { btn: 'playerOptsBtn', pop: 'playerOptsPopover' },
+  ];
+
+  const resPop = document.getElementById('resourcePopover');
+  let activeResAnchor = null;
+
+  const closeAll = (exceptPopId = null) => {
+    for (const { btn, pop } of pairs) {
+      if (pop === exceptPopId) continue;
+      document.getElementById(pop)?.classList.add('hidden');
+      document.getElementById(btn)?.setAttribute('aria-expanded', 'false');
+    }
+    if (exceptPopId !== 'resourcePopover' && resPop) {
+      resPop.classList.add('hidden');
+      activeResAnchor?.setAttribute('aria-expanded', 'false');
+      activeResAnchor = null;
+    }
+    if (exceptPopId !== 'exportDropdown') {
+      document.getElementById('exportDropdown')?.classList.add('hidden');
+      document.getElementById('exportMenuBtn')?.setAttribute('aria-expanded', 'false');
+    }
+  };
+  closeAllPopoversFn = () => closeAll(null);
+
+  for (const { btn: btnId, pop: popId } of pairs) {
+    const btn = document.getElementById(btnId);
+    const pop = document.getElementById(popId);
+    if (!btn || !pop) continue;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = pop.classList.contains('hidden');
+      closeAll(willOpen ? popId : null);
+      pop.classList.toggle('hidden', !willOpen);
+      btn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) clearStageIdle();
+    });
+  }
+
+  // Close menus cleanly when choosing an action inside them
+  document.querySelectorAll('#reviewMoreDropdown .dropdown-item').forEach((item) => {
+    if (item.id === 'reviewResourceBtn') return;
+    item.addEventListener('click', () => closeAll(null));
+  });
+  document.querySelectorAll('#shapesPopover [data-tool]').forEach((item) => {
+    item.addEventListener('click', () => closeAll(null));
+  });
+  document.querySelectorAll('#inkStylePopover .swatch-btn').forEach((item) => {
+    item.addEventListener('click', () => closeAll(null));
+  });
+
+  // Sync compact View trigger button label ("Fit", "200%", "Fit · Thirds")
+  const syncViewLabel = () => {
+    const lbl = document.getElementById('viewportViewBtnLabel');
+    const btn = document.getElementById('viewportViewMenuBtn');
+    const zoomStr = state.zoom === 'fit' ? 'Fit' : `${Math.round(Number(state.zoom) * 100)}%`;
+    const gStr = GUIDE_SHORT[state.guides] || '';
+    if (lbl) lbl.textContent = gStr ? `${zoomStr} · ${gStr}` : zoomStr;
+    btn?.classList.toggle('has-active', state.zoom !== 'fit' || Boolean(gStr));
+  };
+  on('view:changed', syncViewLabel);
+  on('guides:changed', syncViewLabel);
+  on('tool:changed', () => clearStageIdle());
+  syncViewLabel();
+
+  // Stream & Memory Saver floating popover (shared between Library & Review Studio triggers)
+  const syncResourceUi = async () => {
+    const cur = getStreamProfile();
+    const meta = STREAM_PROFILES[cur];
+    document.querySelectorAll('#resourcePopover [data-stream-profile]').forEach((el) => {
+      const active = el.dataset.streamProfile === cur;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-checked', String(active));
+    });
+    const modeSub = document.getElementById('playerOptsProfileLabel');
+    if (modeSub) modeSub.textContent = meta.shortLabel;
+
+    const usageEl = document.getElementById('resCacheUsageVal');
+    const capEl = document.getElementById('resCacheCapVal');
+    const barFill = document.getElementById('resCacheBarFill');
+    if (capEl) capEl.textContent = meta.maxBytes > 0 ? meta.capLabel : 'Pass-through';
+
+    const stats = state.swReady ? await getStreamStats().catch(() => null) : null;
+    const used = Number(stats?.cachedBytes) || 0;
+    if (usageEl) {
+      usageEl.textContent = used > 0 ? formatBytes(used) : '0 MB';
+    }
+    if (barFill) {
+      const pct = meta.maxBytes > 0 ? Math.min(100, (used / meta.maxBytes) * 100) : 0;
+      barFill.style.width = `${pct.toFixed(1)}%`;
+    }
+  };
+
+  const openResourcePopover = (anchorEl) => {
+    if (!resPop || !anchorEl) return;
+    const isSameOpen = !resPop.classList.contains('hidden') && activeResAnchor === anchorEl;
+    if (isSameOpen) {
+      closeAll(null);
+      return;
+    }
+    closeAll('resourcePopover');
+    activeResAnchor = anchorEl;
+    anchorEl.setAttribute('aria-expanded', 'true');
+    resPop.classList.remove('hidden');
+
+    const rect = anchorEl.getBoundingClientRect();
+    const popW = Math.min(316, window.innerWidth - 20);
+    resPop.style.width = `${popW}px`;
+    const popH = resPop.offsetHeight || 280;
+    const left = Math.max(10, Math.min(window.innerWidth - popW - 10, rect.right - popW));
+    const preferTop = rect.bottom + popH + 12 > window.innerHeight && rect.top - popH - 10 > 8;
+    const top = preferTop ? rect.top - popH - 8 : rect.bottom + 8;
+    resPop.style.left = `${left}px`;
+    resPop.style.top = `${top}px`;
+    clearStageIdle();
+    syncResourceUi();
+  };
+
+  ['swStatusPill', 'reviewStreamPill', 'hudBufferChip'].forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openResourcePopover(el);
+    });
+  });
+  document.getElementById('reviewResourceBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const anchor = document.getElementById('reviewMoreMenuBtn') || e.currentTarget;
+    openResourcePopover(anchor);
+  });
+  document.getElementById('playerOptsResourceBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const anchor = document.getElementById('playerOptsBtn') || e.currentTarget;
+    openResourcePopover(anchor);
+  });
+
+  document.querySelectorAll('#resourcePopover [data-stream-profile]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const next = btn.dataset.streamProfile;
+      const applied = await setStreamProfile(next);
+      const meta = STREAM_PROFILES[applied];
+      refreshStreamProfileUi();
+      await syncResourceUi();
+      showToast(`Stream mode set to ${meta.label} (${meta.capLabel}).`, 'success', 2400);
+    });
+  });
+
+  document.getElementById('resClearCacheBtn')?.addEventListener('click', async () => {
+    const before = state.swReady ? await getStreamStats().catch(() => null) : null;
+    const freed = Number(before?.cachedBytes) || 0;
+    await clearStreamCache(null).catch(() => {});
+    clearLibraryListCache();
+    companionCache.clear();
+    await syncResourceUi();
+    showToast(
+      freed > 0
+        ? `Cleared ${formatBytes(freed)} from stream & library memory.`
+        : 'Cleared cached stream & library metadata.',
+      'success',
+      2400
+    );
+  });
+
+  // Collapsible search input inside the Comments sidebar header
+  const searchToggle = document.getElementById('toggleCommentSearchBtn');
+  const searchRow = document.getElementById('commentSearchRow');
+  const searchInput = document.getElementById('commentSearchInput');
+  searchToggle?.addEventListener('click', () => {
+    const open = searchRow?.classList.toggle('is-open');
+    searchToggle.classList.toggle('active', Boolean(open));
+    if (open) {
+      searchInput?.focus();
+    } else if (searchInput && searchInput.value) {
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input'));
+    }
+  });
+
+  // Dismiss popovers on outside click, resize, or Escape
+  document.addEventListener('click', (e) => {
+    const target = e.target;
+    if (
+      target?.closest?.(
+        '.studio-popover, .dropdown-menu, #reviewMoreMenuBtn, #viewportViewMenuBtn, #shapesMenuBtn, #inkStyleBtn, #playerOptsBtn, #swStatusPill, #reviewStreamPill, #hudBufferChip, #exportMenuBtn'
+      )
+    ) {
+      return;
+    }
+    closeAll(null);
+  });
+  window.addEventListener('resize', () => closeAll(null));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAll(null);
+  });
+
+  on('stream:profileChanged', () => {
+    const meta = STREAM_PROFILES[getStreamProfile()];
+    const modeSub = document.getElementById('playerOptsProfileLabel');
+    if (modeSub) modeSub.textContent = meta.shortLabel;
+  });
+}
+
 function toggleSidebar() {
   state.sidebarOpen = !state.sidebarOpen;
   document.getElementById('reviewWorkspace')?.classList.toggle('sidebar-collapsed', !state.sidebarOpen);
@@ -628,11 +875,13 @@ async function bootstrap() {
     onOpenDriveFileId: (id, rk, t) => openDriveFileById(id, rk || null, t || 0),
     onOpenLocalFile: (file) => openLocalVideoFile(file),
   });
+  initStudioPopovers();
   initDragAndDrop();
   initGlobalShortcuts();
 
   document.getElementById('backToLibraryBtn')?.addEventListener('click', () => {
     stopPlayback({ clearCache: true });
+    releaseOverlayCanvases();
     stopLiveSync();
     state.guestMode = false;
     state.guestSession = null;
@@ -668,6 +917,8 @@ async function bootstrap() {
   document.getElementById('reviewSetupBtn')?.addEventListener('click', () => openSetupModal('connect'));
 
   on('auth:changed', async () => {
+    clearLibraryListCache();
+    companionCache.clear();
     await syncTokenToServiceWorker();
     updateAccountCard();
     if (!isSignedIn() && !state.localBridgeAvailable && !state.guestMode) {

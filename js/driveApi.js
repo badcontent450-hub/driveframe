@@ -228,7 +228,7 @@ export function normalizeDriveFile(f, source = 'drive') {
     mimeType: f.mimeType || 'video/mp4',
     size: Number(f.size) || 0,
     modifiedTime: f.modifiedTime || f.createdTime || '',
-    thumbnailLink: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s640') : '',
+    thumbnailLink: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s480') : '',
     webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
     starred: Boolean(f.starred),
     driveId: f.driveId || null,
@@ -437,7 +437,7 @@ export async function listDriveItems({
   const params = new URLSearchParams({
     q: clauses.join(' and '),
     fields: `nextPageToken,files(${FILE_FIELDS})`,
-    pageSize: source === 'recent' ? '36' : '60',
+    pageSize: '24',
     orderBy: search.trim() ? 'modifiedTime desc' : orderBy,
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
